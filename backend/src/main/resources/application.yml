@@ -1,0 +1,18 @@
+# This application handles gateway TEST MODE only. It does not move real money.
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/ledger}
+    username: ${DB_USER:ledger_api}
+    password: ${DB_PASSWORD:}
+  flyway:
+    # A separate login that owns the tables (see database/logins.sql).
+    user: ${DB_MIGRATION_USER:ledger_migrator}
+    password: ${DB_MIGRATION_PASSWORD:}
+
+app:
+  # Needed to create companies. Empty means nobody can.
+  admin-key: ${APP_ADMIN_KEY:}
+  payment-ttl: 15m
+  first-check-after: 1m
+  workers-enabled: true
+  mock-gateway: true
