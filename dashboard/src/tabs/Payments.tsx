@@ -114,7 +114,10 @@ export function Payments({ desk }: { desk: Desk }) {
             <tr key={payment.id}>
               <td className="wide">{time(payment.createdAt)}</td>
               <td>{payment.merchant}</td>
-              <td className="num">{formatPaise(payment.amount)}</td>
+              <td className="num">
+                {formatPaise(payment.amount)}
+                {payment.refunded > 0 && <small>Refunds {formatPaise(payment.refunded)}</small>}
+              </td>
               <td className="num wide">{formatPaise(payment.fee)}</td>
               <td>
                 <span className={`status ${payment.status.toLowerCase()}`}>{STATUS[payment.status]}</span>
@@ -151,7 +154,11 @@ export function Payments({ desk }: { desk: Desk }) {
                     Open test checkout
                   </button>
                 )}
+                {payment.status === 'SUCCEEDED' && payment.refunded >= payment.amount && (
+                  <small>Nothing left to refund</small>
+                )}
                 {payment.status === 'SUCCEEDED' &&
+                  payment.refunded < payment.amount &&
                   (refunding === payment.id ? (
                     <RefundForm desk={desk} payment={payment} done={() => setRefunding(null)} />
                   ) : (
@@ -170,7 +177,7 @@ export function Payments({ desk }: { desk: Desk }) {
 }
 
 function RefundForm({ desk, payment, done }: { desk: Desk; payment: Payment; done: () => void }) {
-  const [amount, setAmount] = useState(formatPaise(payment.amount))
+  const [amount, setAmount] = useState(formatPaise(payment.amount - payment.refunded))
   const key = useRef({ amount: -1, value: '' })
 
   function refund(event: FormEvent) {

@@ -29,7 +29,8 @@ class ApiKeyFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !request.getRequestURI().startsWith("/v1/");
+        // The decoded path, as routing sees it: the raw one lets "/%761/" slip by.
+        return !request.getServletPath().startsWith("/v1/");
     }
 
     @Override

@@ -70,9 +70,13 @@ def main():
     expect("no API key", 401, "GET", "/v1/payments")
     expect("wrong API key", 401, "GET", "/v1/payments", headers={"Authorization": "Bearer nope"})
     expect("wrong admin key", 401, "POST", "/admin/tenants", {"name": "x"}, {"X-Admin-Key": "nope"})
-    expect("no admin key", (400, 401), "POST", "/admin/tenants", {"name": "x"})
+    expect("no admin key", 401, "POST", "/admin/tenants", {"name": "x"})
     expect("unknown gateway", (400, 404), "POST", "/admin/tenants", {"name": "x", "gateway": "bank"}, {"X-Admin-Key": ADMIN})
     expect("blank company name", 400, "POST", "/admin/tenants", {"name": " "}, {"X-Admin-Key": ADMIN})
+
+    expect("encoded address without a key", 401, "GET", "/%761/accounts")
+    expect("address with a path parameter, no key", (400, 401, 404), "GET", "/v1;x=1/accounts")
+    expect("doubled slash without a key", (400, 401, 404), "GET", "//v1/accounts")
 
     # Creating a payment
     expect("no Idempotency-Key", 400, "POST", "/v1/payments", good, auth)
@@ -118,7 +122,7 @@ def main():
     expect("paying an order that is not there", 404, "POST", "/mock-gateway/orders/nope/pay", {"scenario": "SUCCESS"})
     expect("unknown scenario", 400, "POST", f"/mock-gateway/orders/{payment['orderRef']}/pay", {"scenario": "MAGIC"})
 
-    # A rupee and a half, partly refunded: the rest must still be refundable
+    # A rupee and a half: no refund may strand the last 50 paise
     status, text = send("POST", "/v1/payments", {"merchant": "shop", "amount": 150}, keyed())
     small = json.loads(text)["payment"]
     send("POST", f"/mock-gateway/orders/{small['orderRef']}/pay", {"scenario": "SUCCESS"})
@@ -126,8 +130,8 @@ def main():
         if json.loads(send("GET", f"/v1/payments/{small['id']}", headers=auth)[1])["payment"]["status"] == "SUCCEEDED":
             break
         time.sleep(0.2)
-    expect("first part of a small refund", 201, "POST", f"/v1/payments/{small['id']}/refunds", {"amount": 100}, keyed())
-    expect("the 50 paise left over", 201, "POST", f"/v1/payments/{small['id']}/refunds", {"amount": 50}, keyed())
+    expect("a refund that would strand 50 paise", 422, "POST", f"/v1/payments/{small['id']}/refunds", {"amount": 100}, keyed())
+    expect("the whole small payment", 201, "POST", f"/v1/payments/{small['id']}/refunds", {"amount": 150}, keyed())
 
     # Reconciliation
     for name, report in [

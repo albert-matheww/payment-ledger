@@ -45,8 +45,8 @@ class TenantController {
 
     @PostMapping("/admin/tenants")
     @ResponseStatus(HttpStatus.CREATED)
-    CreatedTenant create(@RequestHeader("X-Admin-Key") String key, @Valid @RequestBody NewTenant body) {
-        if (adminKey.isBlank() || !Crypto.matches(key, adminKey)) {
+    CreatedTenant create(@RequestHeader(name = "X-Admin-Key", required = false) String key, @Valid @RequestBody NewTenant body) {
+        if (key == null || adminKey.isBlank() || !Crypto.matches(key, adminKey)) {
             throw new ApiError(HttpStatus.UNAUTHORIZED, "unauthorized", "Wrong admin key");
         }
         String gateway = body.gateway() == null ? "mock" : body.gateway();

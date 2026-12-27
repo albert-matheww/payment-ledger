@@ -177,7 +177,7 @@ class PaymentService {
 
     List<Payment> recent(UUID tenant) {
         return tx.forTenant(tenant, () -> jdbc
-                .sql("SELECT * FROM payments ORDER BY created_at DESC LIMIT 100")
+                .sql(PaymentStore.SELECT + " ORDER BY p.created_at DESC LIMIT 100")
                 .query(Payment::map)
                 .list());
     }

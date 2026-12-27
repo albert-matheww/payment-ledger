@@ -27,8 +27,10 @@ import org.springframework.web.bind.annotation.RestController;
 class PaymentController {
     /** The amount is in paise: ₹1 to ₹5,00,000. */
     record NewPayment(
-            @NotNull @Pattern(regexp = "[a-z0-9_-]{1,40}") String merchant,
-            @NotNull @Min(100) @Max(50_000_000) Long amount) {
+            @NotNull @Pattern(regexp = "[a-z0-9_-]{1,40}",
+                    message = "must be 1 to 40 small letters, digits, - or _") String merchant,
+            @NotNull @Min(value = 100, message = "must be at least ₹1 (100 paise)")
+            @Max(value = 50_000_000, message = "can be at most ₹5,00,000 (50000000 paise)") Long amount) {
     }
 
     private final PaymentService service;

@@ -7,6 +7,7 @@ Needs only Python 3 and Docker. --kill db pulls the database out instead.
 import argparse
 import http.client
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -24,6 +25,8 @@ FEE = AMOUNT * 2 // 100
 
 
 def admin_key():
+    if os.environ.get("APP_ADMIN_KEY"):  # Docker Compose prefers this over .env too
+        return os.environ["APP_ADMIN_KEY"]
     for line in (ROOT / ".env").read_text().splitlines():
         if line.startswith("APP_ADMIN_KEY="):
             return line.split("=", 1)[1].strip()

@@ -27,8 +27,8 @@ class ReconciliationController {
 
     record Report(
             @NotNull @Pattern(regexp = "[A-Za-z0-9._-]{1,100}") String reportId,
-            @NotNull @Size(max = 5000) List<@Valid Line> lines,
-            @Size(max = 5000) List<@Valid Refunded> refunds) {
+            @NotNull @Size(max = 5000) List<@NotNull @Valid Line> lines,
+            @Size(max = 5000) List<@NotNull @Valid Refunded> refunds) {
     }
 
     private final ReconciliationService service;

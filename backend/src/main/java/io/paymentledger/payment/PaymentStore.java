@@ -9,6 +9,15 @@ import org.springframework.stereotype.Component;
 /** SQL for the payments table. Every method needs a company already selected. */
 @Component
 public class PaymentStore {
+    /**
+     * A payment, with how much of it has been refunded or is on its way back.
+     * That figure is for showing: a new refund adds it up again under the lock.
+     */
+    static final String SELECT = """
+            SELECT p.*, (SELECT COALESCE(SUM(r.amount), 0) FROM refunds r
+                          WHERE r.payment_id = p.id AND r.status <> 'FAILED') AS refunded
+              FROM payments p""";
+
     private final JdbcClient jdbc;
 
     public PaymentStore(JdbcClient jdbc) {
@@ -16,14 +25,14 @@ public class PaymentStore {
     }
 
     public Optional<Payment> find(UUID id) {
-        return jdbc.sql("SELECT * FROM payments WHERE id = :id")
+        return jdbc.sql(SELECT + " WHERE p.id = :id")
                 .param("id", id)
                 .query(Payment::map)
                 .optional();
     }
 
     public Optional<Payment> lock(UUID id) {
-        return jdbc.sql("SELECT * FROM payments WHERE id = :id FOR UPDATE")
+        return jdbc.sql(SELECT + " WHERE p.id = :id FOR UPDATE OF p")
                 .param("id", id)
                 .query(Payment::map)
                 .optional();
@@ -31,7 +40,7 @@ public class PaymentStore {
 
     /** Locks the row, so two events about one payment are handled in turn. */
     Optional<Payment> lockByOrder(String gateway, String orderRef) {
-        return jdbc.sql("SELECT * FROM payments WHERE gateway = :gateway AND gateway_ref = :ref FOR UPDATE")
+        return jdbc.sql(SELECT + " WHERE p.gateway = :gateway AND p.gateway_ref = :ref FOR UPDATE OF p")
                 .param("gateway", gateway)
                 .param("ref", orderRef)
                 .query(Payment::map)

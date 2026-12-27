@@ -237,7 +237,34 @@ class RefundPayoutTest extends ApiTest {
         assertThat(balances(company)).containsEntry("bank:escrow", 20_000L);
     }
 
+    @Test
+    void aRefundMayNotLeaveTooLittleToRefundLater() {
+        Company company = newCompany();
+        Reply payment = paid(company, "order-1", 150);
+
+        Reply stranding = refund(company, payment, 100, "r-1");
+        assertThat(stranding.status()).as(stranding.body()).isEqualTo(422);
+        assertThat(stranding.body()).contains("remainder_too_small");
+        assertThat(refund(company, payment, 150, "r-2").status()).isEqualTo(201);
+    }
+
+    @Test
+    void aPaymentShowsWhatHasBeenRefunded() {
+        Company company = newCompany();
+        Reply payment = paid(company, "order-1", 10_000);
+        Reply refund = refund(company, payment, 3_000, "r-1");
+        assertThat(refunded(company, payment)).isEqualTo(3_000);
+
+        settle(refund, "FAIL"); // a refund that failed took nothing
+        assertThat(refunded(company, payment)).isZero();
+        assertThat(get("/v1/payments", company).body()).contains("\"refunded\":0");
+    }
+
     // ---- helpers ----
+
+    private long refunded(Company company, Reply payment) {
+        return ((Number) payment(get("/v1/payments/" + id(payment), company)).get("refunded")).longValue();
+    }
 
     private Reply refund(Company company, Reply payment, long amount, String key) {
         return post(company, "/v1/payments/" + id(payment) + "/refunds", "{\"amount\":" + amount + "}", key);

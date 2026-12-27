@@ -12,7 +12,6 @@ permissions:
 env:
   PGHOST: localhost
   PGUSER: postgres
-  APP_ADMIN_KEY: ci-admin-key
 
 jobs:
   java:
@@ -51,6 +50,7 @@ jobs:
           [ "$failed" = 0 ]
 
   browser:
+    env: {APP_ADMIN_KEY: ci-admin-key}
     strategy:
       fail-fast: false
       matrix:
@@ -116,6 +116,7 @@ jobs:
           [ "$failed" = 0 ]
 
   random:
+    env: {APP_ADMIN_KEY: ci-admin-key}
     runs-on: ubuntu-24.04
     services:
       postgres:

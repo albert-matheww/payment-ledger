@@ -16,7 +16,8 @@ public record Payment(
         String orderRef,
         String gatewayPaymentId,
         OffsetDateTime expiresAt,
-        OffsetDateTime createdAt) {
+        OffsetDateTime createdAt,
+        long refunded) {
 
     static Payment map(ResultSet rs, int row) throws SQLException {
         return new Payment(
@@ -30,6 +31,7 @@ public record Payment(
                 rs.getString("gateway_ref"),
                 rs.getString("gateway_payment_id"),
                 rs.getObject("expires_at", OffsetDateTime.class),
-                rs.getObject("created_at", OffsetDateTime.class));
+                rs.getObject("created_at", OffsetDateTime.class),
+                rs.getLong("refunded"));
     }
 }

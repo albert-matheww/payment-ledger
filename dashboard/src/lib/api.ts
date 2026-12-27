@@ -8,6 +8,7 @@ export type Payment = {
   gateway: 'mock' | 'razorpay'
   orderRef: string | null
   createdAt: string
+  refunded: number
 }
 export type PaymentView = { payment: Payment; checkoutKey: string | null }
 export type Account = { code: string; type: string; balance: number }

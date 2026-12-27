@@ -67,13 +67,14 @@ class MockGateway implements PaymentGateway {
 
     @Override
     public String eventId(String body, UnaryOperator<String> header) {
-        return json.readValue(body, MockEvent.class).eventId();
+        MockEvent event = json.readValue(body, MockEvent.class);
+        return event == null ? null : event.eventId();
     }
 
     @Override
     public Optional<GatewayEvent> parse(String body) {
         MockEvent event = json.readValue(body, MockEvent.class);
-        GatewayEvent.Type type = switch (event.type()) {
+        GatewayEvent.Type type = switch (String.valueOf(event.type())) {
             case "payment.captured" -> GatewayEvent.Type.CAPTURED;
             case "payment.failed" -> GatewayEvent.Type.FAILED;
             case "refund.processed" -> GatewayEvent.Type.REFUND_PROCESSED;

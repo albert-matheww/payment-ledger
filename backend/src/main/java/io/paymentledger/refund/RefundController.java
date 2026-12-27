@@ -21,8 +21,10 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/v1")
 class RefundController {
+    static final long SMALLEST = 100;
+
     /** In paise; at least ₹1. */
-    record NewRefund(@NotNull @Min(100) Long amount) {
+    record NewRefund(@NotNull @Min(value = SMALLEST, message = "must be at least ₹1 (100 paise)") Long amount) {
     }
 
     private final RefundService service;

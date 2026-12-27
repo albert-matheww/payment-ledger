@@ -99,10 +99,17 @@ public class RefundService {
                 .param("payment", paymentId)
                 .query((rs, n) -> new Totals(rs.getLong("amount"), rs.getLong("fee")))
                 .single();
-        long total = refunded.amount() + amount;
-        if (total > payment.amount()) {
-            throw new ApiError(HttpStatus.valueOf(422), "exceeds_payment", "Refunds would exceed the payment");
+        long left = payment.amount() - refunded.amount();
+        if (amount > left) {
+            throw new ApiError(HttpStatus.valueOf(422), "exceeds_payment",
+                    "Only " + rupees(left) + " of this payment is left to refund");
         }
+        if (left > amount && left - amount < RefundController.SMALLEST) {
+            throw new ApiError(HttpStatus.valueOf(422), "remainder_too_small",
+                    "That would leave " + rupees(left - amount) + ", too little to refund later. Refund all "
+                            + rupees(left) + " instead");
+        }
+        long total = refunded.amount() + amount;
         // The fee comes back in proportion, and exactly in full on a full refund.
         long feeShare = Math.min(amount,
                 Math.max(0, payment.fee() * total / payment.amount() - refunded.fee()));
@@ -129,6 +136,10 @@ public class RefundService {
                 .param("at", OffsetDateTime.now().plus(firstCheckAfter))
                 .update();
         return new Saved(id, false);
+    }
+
+    private static String rupees(long paise) {
+        return String.format("₹%d.%02d", paise / 100, paise % 100);
     }
 
     private static ApiError keyReused() {

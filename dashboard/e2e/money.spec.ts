@@ -30,6 +30,13 @@ test('money stays accounted for from payment to payout', async ({ page }) => {
   await page.getByRole('button', { name: 'Complete', exact: true }).click()
   await expect(page.locator('main .status.processed')).toHaveText('Refunded')
 
+  // The payment now says so, and offers only what is left.
+  await tab(page, 'Payments')
+  await expect(page.getByText('Refunds 200.00')).toBeVisible()
+  await page.getByRole('button', { name: 'Refund', exact: true }).first().click()
+  await expect(page.getByLabel('Refund amount in rupees')).toHaveValue('300.00')
+  await page.getByRole('button', { name: 'Cancel' }).click()
+
   await tab(page, 'Payouts')
   await page.getByRole('button', { name: 'Pay out' }).click()
   await expect(page.getByRole('status')).toContainText('Not enough settled money')
