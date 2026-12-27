@@ -1,0 +1,14 @@
+# Secrets never go into the repository
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+target/
+node_modules/
+dist/
+*.log
+.idea/
+.vscode/
+.DS_Store
