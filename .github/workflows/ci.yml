@@ -41,3 +41,68 @@ jobs:
           psql -v ON_ERROR_STOP=1 -d ledger -f database/bootstrap.sql -f database/logins.sql
       - name: Build and test
         run: mvn -B -ntp -f backend/pom.xml verify
+
+  end-to-end:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      # Guards a server that lives for this job only.
+      APP_ADMIN_KEY: ci-admin-key
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - name: Test and build the dashboard
+        working-directory: dashboard
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - name: Package the server with the dashboard inside
+        run: |
+          mkdir -p backend/src/main/resources/static
+          cp -r dashboard/dist/. backend/src/main/resources/static/
+          mvn -B -ntp -f backend/pom.xml package -DskipTests
+      - name: Prepare the database
+        run: |
+          createdb ledger
+          psql -v ON_ERROR_STOP=1 -d ledger -f database/bootstrap.sql -f database/logins.sql
+      - name: Start the server
+        run: |
+          java -jar backend/target/*.jar --app.first-check-after=3s > server.log 2>&1 &
+          curl --silent --fail --retry 60 --retry-delay 1 --retry-all-errors http://localhost:8080/ > /dev/null
+      - name: Drive the dashboard in a browser
+        working-directory: dashboard
+        run: |
+          npx playwright install --with-deps chromium
+          npm run e2e
+      - name: Server log
+        if: failure()
+        run: cat server.log
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: dashboard-screens
+          path: dashboard/test-results/
+          if-no-files-found: ignore

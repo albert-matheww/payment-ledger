@@ -79,6 +79,19 @@ DB_PASSWORD=... DB_MIGRATION_PASSWORD=... APP_ADMIN_KEY=... \
 The adapter is tested against a local stand-in for Razorpay's API, not yet
 against Razorpay itself.
 
+## Dashboard
+
+A React screen for trying every flow, with the trial balance always in view.
+With the server running:
+
+```bash
+cd dashboard
+npm ci
+npm run dev
+```
+
+Then open http://localhost:5173 and create a company with your admin key.
+
 ## Tests
 
 ```sh
@@ -93,7 +106,6 @@ GitHub Actions runs both on every push.
 
 ## Next
 
-- [ ] React dashboard
 - [ ] Docker setup and demo script
 
 [How the ledger works](docs/how-the-ledger-works.md)

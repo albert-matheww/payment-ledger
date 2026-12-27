@@ -1,0 +1,329 @@
+/* Bookkeeping materials: green-bar paper, blue-black ink, red ink for trouble. */
+:root {
+  --sheet: #fcfdfb;
+  --bar: #eaf3ec;
+  --rule: #a9c6b2;
+  --ink: #162338;
+  --quiet: #536379;
+  --red: #ac281e;
+  --green: #1c5942;
+  --amber: #855700;
+  font-family: 'Archivo Variable', system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--ink);
+  background: var(--sheet);
+}
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+h1,
+h2 {
+  font-stretch: 122%;
+  line-height: 1.15;
+  margin: 0 0 0.6rem;
+}
+h1 {
+  font-size: 1.7rem;
+  font-weight: 750;
+}
+h2 {
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+p {
+  max-width: 68ch;
+}
+small {
+  display: block;
+  color: var(--quiet);
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+
+.test-mode {
+  max-width: none;
+  margin: 0;
+  padding: 0.3rem 1.25rem;
+  background: var(--red);
+  color: #fff;
+  font-weight: 600;
+}
+
+input,
+select,
+button {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+  padding: 0.35rem 0.6rem;
+  background: #fff;
+}
+button {
+  background: var(--green);
+  border-color: var(--green);
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+button.quiet {
+  background: transparent;
+  border-color: var(--rule);
+  color: var(--ink);
+}
+button:disabled,
+select:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+:focus-visible {
+  outline: 3px solid #2a6fdb;
+  outline-offset: 2px;
+}
+label {
+  display: grid;
+  gap: 0.2rem;
+  font-weight: 600;
+}
+label input,
+label select {
+  font-weight: 400;
+}
+
+.connect {
+  max-width: 26rem;
+  margin: 2.5rem 1.25rem;
+}
+.connect form {
+  display: grid;
+  gap: 0.8rem;
+  justify-items: start;
+  margin-top: 1.5rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--rule);
+}
+.connect label {
+  justify-self: stretch;
+}
+
+.desk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24rem;
+  grid-template-areas: 'header header' 'main aside';
+  column-gap: 2.5rem;
+  padding: 1rem 1.25rem 3rem;
+}
+header {
+  grid-area: header;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 3px double var(--ink);
+}
+header h1 {
+  margin: 0 auto 0 0;
+}
+.key code {
+  display: block;
+  user-select: all;
+  word-break: break-all;
+}
+main {
+  grid-area: main;
+  min-width: 0;
+  overflow-x: auto;
+}
+aside {
+  grid-area: aside;
+  padding-top: 1rem;
+}
+aside section {
+  position: sticky;
+  top: 1rem;
+}
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.4rem;
+  border-bottom: 1px solid var(--rule);
+}
+nav button {
+  background: none;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  padding: 0.8rem 0 0.4rem;
+  color: var(--quiet);
+}
+nav button[aria-current] {
+  color: var(--ink);
+  border-bottom-color: var(--red);
+}
+
+.notice {
+  min-height: 1.45em;
+  margin: 0.6rem 0;
+  font-weight: 600;
+}
+.notice.ok {
+  color: var(--green);
+}
+.notice.bad {
+  color: var(--red);
+}
+.empty {
+  color: var(--quiet);
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.7rem;
+  margin-bottom: 1rem;
+}
+.line.inline {
+  margin: 0;
+  gap: 0.4rem;
+}
+.inline input {
+  width: 7rem;
+}
+
+table.ledger {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 1.25rem;
+}
+.ledger th,
+.ledger td {
+  text-align: left;
+  vertical-align: top;
+  padding: 0.45rem 0.6rem;
+}
+.ledger thead th {
+  font-stretch: 78%;
+  font-weight: 650;
+  border-bottom: 2px solid var(--ink);
+  white-space: nowrap;
+}
+.ledger tbody th {
+  font-weight: 500;
+}
+.ledger tbody tr:nth-child(even) {
+  background: var(--bar);
+}
+.ledger .num {
+  text-align: right;
+  white-space: nowrap;
+}
+/* The red margin rules that separate the money columns in an account book. */
+.ledger td.num,
+.ledger thead th.num {
+  border-left: 1px solid #dba9a3;
+}
+input.num {
+  width: 9rem;
+}
+.ref {
+  word-break: break-all;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+/* An accountant draws a double line under a final total. */
+.ledger tfoot th,
+.ledger tfoot td {
+  border-top: 1px solid var(--ink);
+  font-weight: 700;
+}
+.ledger .total {
+  border-bottom: 3px double var(--ink);
+}
+.balanced {
+  color: var(--green);
+  font-weight: 700;
+}
+.unbalanced {
+  color: var(--red);
+  font-weight: 700;
+}
+.trial tr.changed {
+  animation: changed 1.8s ease-out;
+}
+@keyframes changed {
+  0%,
+  40% {
+    background: #ffe58a;
+  }
+}
+
+.journal tr.head th {
+  border-top: 1px solid var(--rule);
+  font-weight: 700;
+  padding-top: 0.8rem;
+}
+.journal tbody tr:nth-child(even) {
+  background: none;
+}
+.journal tbody:nth-of-type(even) {
+  background: var(--bar);
+}
+.journal td.credit {
+  padding-left: 2.6rem;
+}
+
+.status {
+  font-weight: 700;
+}
+.status.succeeded,
+.status.processed,
+.status.closed {
+  color: var(--green);
+}
+.status.pending,
+.status.processing {
+  color: var(--amber);
+}
+.status.failed,
+.status.expired,
+.status.rejected,
+.status.blocked {
+  color: var(--red);
+}
+
+@media (max-width: 60rem) {
+  .desk {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'header' 'aside' 'main';
+  }
+  aside section {
+    position: static;
+  }
+}
+@media (max-width: 40rem) {
+  nav {
+    gap: 0 1rem;
+  }
+  .wide {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .trial tr.changed {
+    animation: none;
+    background: #ffe58a;
+  }
+}
