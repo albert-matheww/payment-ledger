@@ -1,6 +1,7 @@
 package io.paymentledger.webhook;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -10,8 +11,10 @@ import jakarta.validation.constraints.NotNull;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -20,6 +23,7 @@ import tools.jackson.databind.json.JsonMapper;
 import io.paymentledger.common.ApiError;
 import io.paymentledger.common.Crypto;
 import io.paymentledger.common.Tx;
+import io.paymentledger.gateway.Receipts;
 
 /**
  * The mock gateway's checkout page, as an API. The caller picks what goes
@@ -59,7 +63,7 @@ class MockCheckoutController {
                 .orElseThrow(() -> new ApiError(HttpStatus.NOT_FOUND, "not_found", "No such order"));
 
         if (request.scenario() == Scenario.DECLINE) {
-            deliver(order, event("payment.failed", ref, null, order.amount(), "card_declined"));
+            deliver(order.tenant(), event("payment.failed", ref, null, order.amount(), "card_declined"));
             return Map.of("result", "declined");
         }
 
@@ -71,22 +75,77 @@ class MockCheckoutController {
         String captured = event("payment.captured", ref, paymentRef, order.amount(), null);
 
         switch (request.scenario()) {
-            case SUCCESS -> deliver(order, captured);
+            case SUCCESS -> deliver(order.tenant(), captured);
             case DUPLICATE_WEBHOOK -> {
-                deliver(order, captured);
-                deliver(order, captured);
+                deliver(order.tenant(), captured);
+                deliver(order.tenant(), captured);
                 // The same news again under a new event id.
-                deliver(order, event("payment.captured", ref, paymentRef, order.amount(), null));
+                deliver(order.tenant(), event("payment.captured", ref, paymentRef, order.amount(), null));
             }
             case OUT_OF_ORDER -> {
-                deliver(order, captured);
-                deliver(order, event("payment.failed", ref, null, order.amount(), "timeout"));
+                deliver(order.tenant(), captured);
+                deliver(order.tenant(), event("payment.failed", ref, null, order.amount(), "timeout"));
             }
             default -> {
                 // LOST_WEBHOOK: the money moved but nobody told us.
             }
         }
         return Map.of("result", "paid", "paymentRef", paymentRef);
+    }
+
+    record ReportLine(String orderRef, String paymentRef, long amount) {
+    }
+
+    /** What the mock gateway would put in its settlement report. */
+    @GetMapping("/v1/mock-report")
+    List<ReportLine> report(@RequestAttribute("tenantId") UUID tenant) {
+        return tx.forTenant(tenant, () -> jdbc.sql("""
+                SELECT o.ref, o.payment_ref, o.amount
+                  FROM mock_orders o LEFT JOIN payments p ON p.gateway_ref = o.ref
+                 WHERE o.tenant_id = :tenant AND o.status = 'PAID' AND p.settled_report IS NULL
+                 ORDER BY o.ref""")
+                .param("tenant", tenant)
+                .query((rs, n) -> new ReportLine(rs.getString("ref"), rs.getString("payment_ref"),
+                        rs.getLong("amount")))
+                .list());
+    }
+
+    enum RefundScenario {
+        SUCCESS, FAIL, LOST_WEBHOOK
+    }
+
+    record SettleRefund(@NotNull RefundScenario scenario) {
+    }
+
+    private record PendingRefund(UUID tenant, UUID refundId, long amount) {
+    }
+
+    /** The mock gateway finishing, or rejecting, a refund. */
+    @PostMapping("/mock-gateway/refunds/{ref}/settle")
+    Map<String, Object> settle(@PathVariable String ref, @Valid @RequestBody SettleRefund request) {
+        PendingRefund refund = jdbc.sql("""
+                SELECT o.tenant_id, r.refund_id, r.amount
+                  FROM mock_refunds r JOIN mock_orders o ON o.payment_ref = r.payment_ref
+                 WHERE r.ref = :ref""")
+                .param("ref", ref)
+                .query((rs, n) -> new PendingRefund(rs.getObject("tenant_id", UUID.class),
+                        rs.getObject("refund_id", UUID.class), rs.getLong("amount")))
+                .optional()
+                .orElseThrow(() -> new ApiError(HttpStatus.NOT_FOUND, "not_found", "No such refund"));
+
+        boolean failed = request.scenario() == RefundScenario.FAIL;
+        jdbc.sql("UPDATE mock_refunds SET status = :status WHERE ref = :ref AND status = 'PENDING'")
+                .param("status", failed ? "FAILED" : "PROCESSED").param("ref", ref)
+                .update();
+        if (request.scenario() != RefundScenario.LOST_WEBHOOK) {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("eventId", Crypto.token("evt_"));
+            body.put("type", failed ? "refund.failed" : "refund.processed");
+            body.put("amount", refund.amount());
+            body.put("receipt", Receipts.of(refund.refundId()));
+            deliver(refund.tenant(), json.writeValueAsString(body));
+        }
+        return Map.of("result", failed ? "failed" : "processed");
     }
 
     private String event(String type, String orderRef, String paymentRef, long amount, String reason) {
@@ -100,11 +159,11 @@ class MockCheckoutController {
         return json.writeValueAsString(body);
     }
 
-    private void deliver(Order order, String body) {
-        String secret = tx.forTenant(order.tenant(), () -> jdbc
+    private void deliver(UUID tenant, String body) {
+        String secret = tx.forTenant(tenant, () -> jdbc
                 .sql("SELECT webhook_secret FROM tenant_settings WHERE tenant_id = :tenant")
-                .param("tenant", order.tenant()).query(String.class).single());
+                .param("tenant", tenant).query(String.class).single());
         String signature = Crypto.hmacSha256(body, secret);
-        receiver.receive("mock", order.tenant(), body, name -> name.equals("X-Signature") ? signature : null);
+        receiver.receive("mock", tenant, body, name -> name.equals("X-Signature") ? signature : null);
     }
 }

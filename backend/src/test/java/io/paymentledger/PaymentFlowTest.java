@@ -178,12 +178,6 @@ class PaymentFlowTest extends ApiTest {
         assertThat(get("/v1/accounts", new Company(company.id(), "sk_test_wrong", "")).status()).isEqualTo(401);
     }
 
-    private void pay(Reply created, String scenario) {
-        Reply reply = send("POST", "/mock-gateway/orders/" + payment(created).get("orderRef") + "/pay",
-                "{\"scenario\":\"" + scenario + "\"}");
-        assertThat(reply.status()).as(reply.body()).isEqualTo(200);
-    }
-
     private Reply webhook(Company company, String body, String signature) {
         return send("POST", "/hooks/mock/" + company.id(), body, "X-Signature", signature);
     }

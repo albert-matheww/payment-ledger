@@ -25,6 +25,10 @@ The payments API, in Java 21 and Spring Boot:
 - Webhooks are verified, stored once and applied later by a worker.
 - A sweeper asks the gateway about payments it has heard nothing about.
 - A mock gateway can decline, lose, repeat or reorder its webhooks.
+- Refunds reserve the money first, return the fee in proportion, and stay
+  pending until the gateway answers.
+- A payout takes a merchant's whole balance; two at once cannot both succeed.
+- Reconciliation books a settlement report only when every line matches.
 - A Razorpay adapter, for test keys only. It refuses to start with a live key.
 
 ## API
@@ -35,9 +39,16 @@ The payments API, in Java 21 and Spring Boot:
 | `POST /v1/payments` | Create a payment (`Idempotency-Key`) |
 | `GET /v1/payments/{id}` | State and ledger lines |
 | `POST /v1/payments/{id}/checkout-result` | The browser's reply after Razorpay checkout |
+| `POST /v1/payments/{id}/refunds` | Full or partial refund (`Idempotency-Key`) |
+| `POST /v1/payouts` | Pay a merchant its balance (`Idempotency-Key`) |
+| `POST /v1/payouts/{id}/simulate` | Test only: the bank accepts or rejects it |
+| `POST /v1/reconciliation` | Check a settlement report against the ledger |
+| `GET /v1/mock-report` | Test only: the mock gateway's settlement report |
+| `GET /v1/payments`, `/v1/refunds`, `/v1/payouts`, `/v1/entries` | Recent records |
 | `GET /v1/accounts` | Account balances |
 | `POST /hooks/{gateway}/{tenant}` | Gateway webhooks, signed per company |
 | `POST /mock-gateway/orders/{ref}/pay` | Test only: pay an order in a chosen way |
+| `POST /mock-gateway/refunds/{ref}/settle` | Test only: finish or fail a refund |
 
 Amounts are in paise. `/v1` calls need `Authorization: Bearer <api key>`.
 
@@ -80,7 +91,6 @@ GitHub Actions runs both on every push.
 
 ## Next
 
-- [ ] Refunds, settlement and reconciliation
 - [ ] React dashboard
 - [ ] Docker setup and demo script
 

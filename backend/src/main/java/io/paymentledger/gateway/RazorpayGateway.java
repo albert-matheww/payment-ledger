@@ -36,10 +36,19 @@ class RazorpayGateway implements PaymentGateway {
             @JsonProperty("error_description") String errorDescription) {
     }
 
+    private record RefundEntity(String id, Long amount, String status, String receipt) {
+    }
+
+    private record Refunds(List<RefundEntity> items) {
+    }
+
+    private record RefundWrapper(RefundEntity entity) {
+    }
+
     private record Wrapper(PaymentEntity entity) {
     }
 
-    private record Payload(Wrapper payment) {
+    private record Payload(Wrapper payment, RefundWrapper refund) {
     }
 
     private record Webhook(String event, Payload payload) {
@@ -82,7 +91,7 @@ class RazorpayGateway implements PaymentGateway {
                 "amount", amount,
                 "currency", "INR",
                 // At most 40 characters, and unique for each order.
-                "receipt", paymentId.toString().replace("-", "")));
+                "receipt", Receipts.of(paymentId)));
         String response = http.post().uri("/v1/orders")
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(request)
@@ -92,12 +101,35 @@ class RazorpayGateway implements PaymentGateway {
     }
 
     @Override
+    public GatewayRefund refund(String paymentRef, UUID refundId, long amount) {
+        String receipt = Receipts.of(refundId);
+        String existing = http.get().uri("/v1/payments/{id}/refunds", paymentRef).retrieve().body(String.class);
+        RefundEntity refund = json.readValue(existing, Refunds.class).items().stream()
+                .filter(item -> receipt.equals(item.receipt()))
+                .findFirst()
+                .orElseGet(() -> {
+                    String response = http.post().uri("/v1/payments/{id}/refund", paymentRef)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .body(json.writeValueAsString(Map.of("amount", amount, "receipt", receipt)))
+                            .retrieve()
+                            .body(String.class);
+                    return json.readValue(response, RefundEntity.class);
+                });
+        RefundStatus status = switch (String.valueOf(refund.status())) {
+            case "processed" -> RefundStatus.PROCESSED;
+            case "failed" -> RefundStatus.FAILED;
+            default -> RefundStatus.PENDING;
+        };
+        return new GatewayRefund(refund.id(), status);
+    }
+
+    @Override
     public Optional<GatewayEvent> fetchCapture(String orderRef) {
         String response = http.get().uri("/v1/orders/{id}/payments", orderRef).retrieve().body(String.class);
         return json.readValue(response, OrderPayments.class).items().stream()
                 .filter(payment -> "captured".equals(payment.status()))
                 .findFirst()
-                .map(payment -> new GatewayEvent(GatewayEvent.Type.CAPTURED, orderRef, payment.id(),
+                .map(payment -> GatewayEvent.payment(GatewayEvent.Type.CAPTURED, orderRef, payment.id(),
                         payment.amount(), null));
     }
 
@@ -118,13 +150,19 @@ class RazorpayGateway implements PaymentGateway {
         GatewayEvent.Type type = switch (String.valueOf(webhook.event())) {
             case "payment.captured" -> GatewayEvent.Type.CAPTURED;
             case "payment.failed" -> GatewayEvent.Type.FAILED;
+            case "refund.processed" -> GatewayEvent.Type.REFUND_PROCESSED;
+            case "refund.failed" -> GatewayEvent.Type.REFUND_FAILED;
             default -> null;
         };
         if (type == null) {
             return Optional.empty();
         }
+        if (type == GatewayEvent.Type.REFUND_PROCESSED || type == GatewayEvent.Type.REFUND_FAILED) {
+            RefundEntity refund = webhook.payload().refund().entity();
+            return Optional.of(GatewayEvent.refund(type, Receipts.read(refund.receipt()), refund.amount()));
+        }
         PaymentEntity payment = webhook.payload().payment().entity();
-        return Optional.of(new GatewayEvent(type, payment.orderId(), payment.id(), payment.amount(),
+        return Optional.of(GatewayEvent.payment(type, payment.orderId(), payment.id(), payment.amount(),
                 payment.errorDescription()));
     }
 

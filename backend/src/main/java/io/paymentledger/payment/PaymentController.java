@@ -63,6 +63,16 @@ class PaymentController {
         service.checkoutResult(tenant, id, body.paymentRef(), body.signature());
     }
 
+    @GetMapping("/payments")
+    List<Payment> recent(@RequestAttribute("tenantId") UUID tenant) {
+        return service.recent(tenant);
+    }
+
+    @GetMapping("/entries")
+    List<PaymentService.EntryView> entries(@RequestAttribute("tenantId") UUID tenant) {
+        return service.entries(tenant);
+    }
+
     @GetMapping("/accounts")
     List<PaymentService.AccountView> accounts(@RequestAttribute("tenantId") UUID tenant) {
         return service.accounts(tenant);

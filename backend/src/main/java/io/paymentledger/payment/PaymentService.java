@@ -2,7 +2,10 @@ package io.paymentledger.payment;
 
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.slf4j.Logger;
@@ -17,6 +20,7 @@ import io.paymentledger.common.ApiError;
 import io.paymentledger.common.Crypto;
 import io.paymentledger.common.Tx;
 import io.paymentledger.gateway.Gateways;
+import io.paymentledger.ledger.Ledger;
 
 @Service
 class PaymentService {
@@ -31,6 +35,9 @@ class PaymentService {
     record AccountView(String code, String type, long balance) {
     }
 
+    record EntryView(long id, String kind, String description, OffsetDateTime at, List<LedgerLine> lines) {
+    }
+
     record Created(PaymentView view, boolean replayed) {
     }
 
@@ -43,16 +50,18 @@ class PaymentService {
     private final Tx tx;
     private final JdbcClient jdbc;
     private final PaymentStore payments;
+    private final Ledger ledger;
     private final Gateways gateways;
     private final Duration ttl;
     private final Duration firstCheckAfter;
 
-    PaymentService(Tx tx, JdbcClient jdbc, PaymentStore payments, Gateways gateways,
+    PaymentService(Tx tx, JdbcClient jdbc, PaymentStore payments, Ledger ledger, Gateways gateways,
             @Value("${app.payment-ttl}") Duration ttl,
             @Value("${app.first-check-after}") Duration firstCheckAfter) {
         this.tx = tx;
         this.jdbc = jdbc;
         this.payments = payments;
+        this.ledger = ledger;
         this.gateways = gateways;
         this.ttl = ttl;
         this.firstCheckAfter = firstCheckAfter;
@@ -106,10 +115,7 @@ class PaymentService {
                     .single();
         }
 
-        jdbc.sql("SELECT open_account(:code, 'LIABILITY')")
-                .param("code", "merchant:" + merchant)
-                .query(Long.class)
-                .single();
+        ledger.openMerchant(merchant);
         jdbc.sql("INSERT INTO payment_checks (payment_id, tenant_id, check_at) VALUES (:id, :tenant, :at)")
                 .param("id", id).param("tenant", tenant).param("at", now.plus(firstCheckAfter))
                 .update();
@@ -167,6 +173,35 @@ class PaymentService {
         tx.run(() -> jdbc.sql("UPDATE payment_checks SET check_at = now() WHERE payment_id = :id")
                 .param("id", id)
                 .update());
+    }
+
+    List<Payment> recent(UUID tenant) {
+        return tx.forTenant(tenant, () -> jdbc
+                .sql("SELECT * FROM payments ORDER BY created_at DESC LIMIT 100")
+                .query(Payment::map)
+                .list());
+    }
+
+    /** The ledger itself, newest entry first. */
+    List<EntryView> entries(UUID tenant) {
+        record Row(long id, String kind, String description, OffsetDateTime at, String account, long amount) {
+        }
+        List<Row> rows = tx.forTenant(tenant, () -> jdbc.sql("""
+                SELECT e.id, e.kind, e.description, e.created_at, a.code, p.amount
+                  FROM (SELECT * FROM journal_entries ORDER BY id DESC LIMIT 100) e
+                  JOIN postings p ON p.entry_id = e.id
+                  JOIN accounts a ON a.id = p.account_id
+                 ORDER BY e.id DESC, p.id""")
+                .query((rs, n) -> new Row(rs.getLong("id"), rs.getString("kind"), rs.getString("description"),
+                        rs.getObject("created_at", OffsetDateTime.class), rs.getString("code"), rs.getLong("amount")))
+                .list());
+        Map<Long, EntryView> entries = new LinkedHashMap<>();
+        for (Row row : rows) {
+            entries.computeIfAbsent(row.id(),
+                    id -> new EntryView(id, row.kind(), row.description(), row.at(), new ArrayList<>()))
+                    .lines().add(new LedgerLine(row.account(), row.amount()));
+        }
+        return List.copyOf(entries.values());
     }
 
     List<AccountView> accounts(UUID tenant) {

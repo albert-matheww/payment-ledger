@@ -1,18 +1,15 @@
 package io.paymentledger.payment;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-import tools.jackson.databind.json.JsonMapper;
-
 import io.paymentledger.gateway.GatewayEvent;
+import io.paymentledger.ledger.Ledger;
+import io.paymentledger.ledger.Ledger.Line;
 
 /**
  * Applies what a gateway says happened. Webhooks and the sweeper both come
@@ -24,17 +21,12 @@ public class PaymentProcessor {
         APPLIED, DUPLICATE, IGNORED, NEEDS_REVIEW
     }
 
-    record Line(String account, long amount) {
-    }
-
     private final PaymentStore payments;
-    private final JdbcClient jdbc;
-    private final JsonMapper json;
+    private final Ledger ledger;
 
-    PaymentProcessor(PaymentStore payments, JdbcClient jdbc, JsonMapper json) {
+    PaymentProcessor(PaymentStore payments, Ledger ledger) {
         this.payments = payments;
-        this.jdbc = jdbc;
-        this.json = json;
+        this.ledger = ledger;
     }
 
     /**
@@ -51,6 +43,7 @@ public class PaymentProcessor {
         return switch (event.type()) {
             case FAILED -> fail(payment, event);
             case CAPTURED -> capture(payment, event);
+            case REFUND_PROCESSED, REFUND_FAILED -> throw new IllegalArgumentException("Not a payment event");
         };
     }
 
@@ -74,18 +67,10 @@ public class PaymentProcessor {
             return Outcome.NEEDS_REVIEW;
         }
 
-        List<Line> lines = new ArrayList<>();
-        lines.add(new Line("gateway:clearing", payment.amount()));
-        lines.add(new Line("merchant:" + payment.merchant(), -(payment.amount() - payment.fee())));
-        if (payment.fee() > 0) {
-            lines.add(new Line("income:fees", -payment.fee()));
-        }
-        jdbc.sql("SELECT entry_id FROM post_entry(:key, 'payment.captured', :description, CAST(:lines AS jsonb))")
-                .param("key", "payment:" + payment.id())
-                .param("description", "Payment " + payment.id())
-                .param("lines", json.writeValueAsString(lines))
-                .query(Long.class)
-                .single();
+        ledger.post("payment:" + payment.id(), "payment.captured", "Payment " + payment.id(),
+                new Line("gateway:clearing", payment.amount()),
+                new Line(Ledger.merchant(payment.merchant()), -(payment.amount() - payment.fee())),
+                new Line("income:fees", -payment.fee()));
 
         payments.markSucceeded(payment.id(), event.paymentRef());
         return Outcome.APPLIED;

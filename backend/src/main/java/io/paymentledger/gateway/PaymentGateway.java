@@ -11,6 +11,19 @@ public interface PaymentGateway {
     /** Calling this twice for one payment must be harmless. */
     String createOrder(UUID tenant, UUID paymentId, long amount);
 
+    enum RefundStatus {
+        PENDING, PROCESSED, FAILED
+    }
+
+    record GatewayRefund(String ref, RefundStatus status) {
+    }
+
+    /**
+     * Sends a refund, or returns the one already sent for this id. Safe to
+     * repeat after a timeout, when we cannot know whether it arrived.
+     */
+    GatewayRefund refund(String paymentRef, UUID refundId, long amount);
+
     /** Asks whether the order has been paid, for when no webhook arrived. */
     Optional<GatewayEvent> fetchCapture(String orderRef);
 

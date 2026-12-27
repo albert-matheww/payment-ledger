@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 import io.paymentledger.common.Tx;
 import io.paymentledger.gateway.Gateways;
 import io.paymentledger.payment.PaymentProcessor;
+import io.paymentledger.refund.RefundProcessor;
 
 /**
  * Works through stored webhooks. One transaction locks the event, applies it
@@ -29,7 +30,10 @@ public class InboxWorker {
     private final Gateways gateways;
     private final PaymentProcessor processor;
 
-    InboxWorker(Tx tx, JdbcClient jdbc, Gateways gateways, PaymentProcessor processor) {
+    private final RefundProcessor refunds;
+
+    InboxWorker(Tx tx, JdbcClient jdbc, Gateways gateways, PaymentProcessor processor, RefundProcessor refunds) {
+        this.refunds = refunds;
         this.tx = tx;
         this.jdbc = jdbc;
         this.gateways = gateways;
@@ -65,7 +69,9 @@ public class InboxWorker {
                 tx.select(event.tenant());
 
                 PaymentProcessor.Outcome outcome = gateways.get(event.gateway()).parse(event.body())
-                        .map(parsed -> processor.apply(event.gateway(), parsed))
+                        .map(parsed -> parsed.isRefund()
+                                ? refunds.apply(parsed)
+                                : processor.apply(event.gateway(), parsed))
                         .orElse(PaymentProcessor.Outcome.IGNORED);
 
                 jdbc.sql("""

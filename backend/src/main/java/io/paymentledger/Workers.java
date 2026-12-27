@@ -31,5 +31,6 @@ class Workers {
     @Scheduled(fixedDelayString = "PT10S")
     void checkPendingPayments() {
         sweeper.sweep(OffsetDateTime.now());
+        sweeper.sweepRefunds(OffsetDateTime.now());
     }
 }

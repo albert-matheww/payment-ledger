@@ -61,6 +61,32 @@ abstract class ApiTest {
                 "Authorization", "Bearer " + company.apiKey(), "Idempotency-Key", key);
     }
 
+    /** Has the mock gateway act on an order. */
+    void pay(Reply created, String scenario) {
+        Reply reply = send("POST", "/mock-gateway/orders/" + payment(created).get("orderRef") + "/pay",
+                "{\"scenario\":\"" + scenario + "\"}");
+        assertThat(reply.status()).as(reply.body()).isEqualTo(200);
+    }
+
+    /** A payment that has gone through and been posted. */
+    Reply paid(Company company, String key, long amount) {
+        Reply created = create(company, key, amount);
+        pay(created, "SUCCESS");
+        inbox.drain();
+        return created;
+    }
+
+    Reply post(Company company, String path, String body, String key) {
+        String auth = "Bearer " + company.apiKey();
+        return key == null
+                ? send("POST", path, body, "Authorization", auth)
+                : send("POST", path, body, "Authorization", auth, "Idempotency-Key", key);
+    }
+
+    Map<?, ?> object(Reply reply) {
+        return json.readValue(reply.body(), Map.class);
+    }
+
     Map<?, ?> payment(Reply reply) {
         Map<?, ?> view = json.readValue(reply.body(), Map.class);
         return (Map<?, ?>) view.get("payment");

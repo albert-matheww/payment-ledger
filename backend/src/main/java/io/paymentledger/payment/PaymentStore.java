@@ -22,6 +22,13 @@ public class PaymentStore {
                 .optional();
     }
 
+    public Optional<Payment> lock(UUID id) {
+        return jdbc.sql("SELECT * FROM payments WHERE id = :id FOR UPDATE")
+                .param("id", id)
+                .query(Payment::map)
+                .optional();
+    }
+
     /** Locks the row, so two events about one payment are handled in turn. */
     Optional<Payment> lockByOrder(String gateway, String orderRef) {
         return jdbc.sql("SELECT * FROM payments WHERE gateway = :gateway AND gateway_ref = :ref FOR UPDATE")

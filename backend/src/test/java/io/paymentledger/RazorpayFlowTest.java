@@ -35,6 +35,7 @@ class RazorpayFlowTest extends ApiTest {
 
     private static final Map<String, Long> ORDERS = new ConcurrentHashMap<>();
     private static final Set<String> PAID = ConcurrentHashMap.newKeySet();
+    private static final Map<String, String> REFUNDS = new ConcurrentHashMap<>(); // receipt -> refund id
     private static volatile String lastAuthorization;
     private static final HttpServer FAKE_RAZORPAY = startFakeRazorpay();
 
@@ -90,6 +91,37 @@ class RazorpayFlowTest extends ApiTest {
         assertThat(status(company, created)).isEqualTo("SUCCEEDED");
     }
 
+    @Test
+    void refundsGoThroughRazorpayAndFinishOnItsWebhook() {
+        Company company = newCompany("razorpay");
+        Reply created = create(company, "order-1", 10_000);
+        String order = (String) payment(created).get("orderRef");
+        String paid = json.writeValueAsString(Map.of("event", "payment.captured",
+                "payload", Map.of("payment", Map.of("entity", Map.of(
+                        "id", "pay_" + order, "order_id", order, "amount", 10_000)))));
+        hook(company, paid, Crypto.hmacSha256(paid, company.webhookSecret()), "evt_" + UUID.randomUUID());
+        inbox.drain();
+
+        Reply refund = post(company, "/v1/payments/" + id(created) + "/refunds", "{\"amount\":10000}", "r-1");
+        assertThat(refund.status()).as(refund.body()).isEqualTo(201);
+        assertThat(object(refund).get("status")).isEqualTo("PENDING");
+        String receipt = ((String) object(refund).get("id")).replace("-", "");
+        assertThat(REFUNDS).containsKey(receipt);
+
+        String done = json.writeValueAsString(Map.of("event", "refund.processed",
+                "payload", Map.of("refund", Map.of("entity", Map.of(
+                        "id", object(refund).get("gatewayRef"), "amount", 10_000, "receipt", receipt)))));
+        hook(company, done, Crypto.hmacSha256(done, company.webhookSecret()), "evt_" + UUID.randomUUID());
+        inbox.drain();
+
+        Reply after = get("/v1/refunds/" + object(refund).get("id"), company);
+        assertThat(object(after).get("status")).isEqualTo("PROCESSED");
+        assertThat(balances(company))
+                .containsEntry("merchant:shop", 0L)
+                .containsEntry("refunds:pending", 0L)
+                .containsEntry("gateway:clearing", 0L);
+    }
+
     private Reply hook(Company company, String body, String signature, String eventId) {
         return send("POST", "/hooks/razorpay/" + company.id(), body,
                 "X-Razorpay-Signature", signature, "x-razorpay-event-id", eventId);
@@ -99,6 +131,7 @@ class RazorpayFlowTest extends ApiTest {
         try {
             HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext("/v1/orders", RazorpayFlowTest::answer);
+            server.createContext("/v1/payments", RazorpayFlowTest::answerRefunds);
             server.start();
             return server;
         } catch (IOException e) {
@@ -123,6 +156,25 @@ class RazorpayFlowTest extends ApiTest {
                     : List.of();
             reply = "{\"entity\":\"collection\",\"items\":[" + String.join(",", items) + "]}";
         }
+        respond(exchange, reply);
+    }
+
+    /** GET .../refunds lists them; POST .../refund makes one. */
+    private static void answerRefunds(HttpExchange exchange) throws IOException {
+        String reply;
+        if (exchange.getRequestMethod().equals("POST")) {
+            String request = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            String receipt = request.replaceAll(".*\"receipt\":\"([0-9a-f]+)\".*", "$1");
+            String id = "rfnd_" + receipt;
+            REFUNDS.put(receipt, id);
+            reply = "{\"id\":\"" + id + "\",\"status\":\"pending\",\"receipt\":\"" + receipt + "\"}";
+        } else {
+            reply = "{\"items\":[]}";
+        }
+        respond(exchange, reply);
+    }
+
+    private static void respond(HttpExchange exchange, String reply) throws IOException {
         byte[] bytes = reply.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().add("Content-Type", "application/json");
         exchange.sendResponseHeaders(200, bytes.length);
