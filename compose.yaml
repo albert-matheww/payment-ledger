@@ -1,0 +1,38 @@
+# A local demo: the database and the app. Secrets come from .env, which
+# scripts/make_env.py writes and git ignores. Test mode only.
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: ledger
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/make_env.py first}
+      API_DB_PASSWORD: ${API_DB_PASSWORD:?run scripts/make_env.py first}
+      MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD:?run scripts/make_env.py first}
+    volumes:
+      - ./database/bootstrap.sql:/schema/bootstrap.sql:ro
+      - ./docker/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      # Over TCP, which only opens once first-time setup has finished.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "ledger"]
+      interval: 2s
+      retries: 30
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/ledger
+      DB_PASSWORD: ${API_DB_PASSWORD}
+      DB_MIGRATION_PASSWORD: ${MIGRATOR_DB_PASSWORD}
+      APP_ADMIN_KEY: ${APP_ADMIN_KEY:?run scripts/make_env.py first}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+    ports:
+      # This machine only: the mock gateway lets anyone play the customer.
+      - "127.0.0.1:8080:8080"
+
+volumes:
+  db-data:

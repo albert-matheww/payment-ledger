@@ -106,3 +106,17 @@ jobs:
           name: dashboard-screens
           path: dashboard/test-results/
           if-no-files-found: ignore
+
+  docker:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Start the app with Docker Compose
+        run: |
+          python3 scripts/make_env.py
+          docker compose up -d --build
+      - name: Kill the server while customers are paying
+        run: python3 scripts/chaos_demo.py
+      - name: Container logs
+        if: failure()
+        run: docker compose logs
