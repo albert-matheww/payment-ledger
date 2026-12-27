@@ -125,7 +125,7 @@ Amounts are in paise. `/v1` calls need `Authorization: Bearer <api key>`.
 | What | Where |
 | --- | --- |
 | 28 database checks, including 1,000 debits from 50 clients | `database/test.sh` |
-| 28 Java tests against a real PostgreSQL | `backend/src/test` |
+| 29 Java tests against a real PostgreSQL | `backend/src/test` |
 | Money parsing on the dashboard | `dashboard/src/lib/money.test.ts` |
 | A browser following money from payment to payout | `dashboard/e2e` |
 | Killing the server mid-payment | `scripts/chaos_demo.py` |
@@ -166,6 +166,8 @@ for Razorpay's API, **not yet against Razorpay itself**.
 - User logins and roles. A company has one API key.
 - Maker-checker approval, wallets, recurring payments and disputes.
 - A real bank: payouts are accepted or rejected by hand.
+- A screen for webhooks that could not be applied. They are kept in
+  `webhook_inbox`, marked `NEEDS_REVIEW`.
 - Importing Razorpay settlement reports, and the gateway's own fees on them.
 - Rate limiting, pagination (lists show the newest records only) and encryption
   of stored webhook secrets.

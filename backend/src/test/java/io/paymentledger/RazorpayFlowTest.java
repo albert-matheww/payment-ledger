@@ -122,6 +122,28 @@ class RazorpayFlowTest extends ApiTest {
                 .containsEntry("gateway:clearing", 0L);
     }
 
+    @Test
+    void aRefundRazorpayRefusesGivesTheMoneyBack() {
+        Company company = newCompany("razorpay");
+        Reply created = create(company, "order-1", 10_000);
+        String order = (String) payment(created).get("orderRef");
+        String paid = json.writeValueAsString(Map.of("event", "payment.captured",
+                "payload", Map.of("payment", Map.of("entity", Map.of(
+                        "id", "pay_" + order, "order_id", order, "amount", 10_000)))));
+        hook(company, paid, Crypto.hmacSha256(paid, company.webhookSecret()), "evt_" + UUID.randomUUID());
+        inbox.drain();
+
+        // The stand-in refuses this amount, as Razorpay would with a 400.
+        Reply refund = post(company, "/v1/payments/" + id(created) + "/refunds", "{\"amount\":777}", "r-1");
+
+        assertThat(refund.status()).as(refund.body()).isEqualTo(201);
+        assertThat(object(refund).get("status")).isEqualTo("FAILED");
+        assertThat(balances(company))
+                .containsEntry("merchant:shop", 9_800L)
+                .containsEntry("income:fees", 200L)
+                .containsEntry("refunds:pending", 0L);
+    }
+
     private Reply hook(Company company, String body, String signature, String eventId) {
         return send("POST", "/hooks/razorpay/" + company.id(), body,
                 "X-Razorpay-Signature", signature, "x-razorpay-event-id", eventId);
@@ -164,6 +186,13 @@ class RazorpayFlowTest extends ApiTest {
         String reply;
         if (exchange.getRequestMethod().equals("POST")) {
             String request = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            if (request.contains("\"amount\":777")) {
+                byte[] no = "{\"error\":{\"code\":\"BAD_REQUEST_ERROR\"}}".getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(400, no.length);
+                exchange.getResponseBody().write(no);
+                exchange.close();
+                return;
+            }
             String receipt = request.replaceAll(".*\"receipt\":\"([0-9a-f]+)\".*", "$1");
             String id = "rfnd_" + receipt;
             REFUNDS.put(receipt, id);

@@ -10,11 +10,15 @@ import java.util.function.UnaryOperator;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 
 import tools.jackson.databind.json.JsonMapper;
@@ -25,6 +29,7 @@ import io.paymentledger.common.Crypto;
 @Component
 @ConditionalOnExpression("!'${app.razorpay.key-id:}'.isEmpty()")
 class RazorpayGateway implements PaymentGateway {
+    private static final Logger log = LoggerFactory.getLogger(RazorpayGateway.class);
 
     private record Order(String id) {
     }
@@ -103,24 +108,43 @@ class RazorpayGateway implements PaymentGateway {
     @Override
     public GatewayRefund refund(String paymentRef, UUID refundId, long amount) {
         String receipt = Receipts.of(refundId);
-        String existing = http.get().uri("/v1/payments/{id}/refunds", paymentRef).retrieve().body(String.class);
-        RefundEntity refund = json.readValue(existing, Refunds.class).items().stream()
-                .filter(item -> receipt.equals(item.receipt()))
-                .findFirst()
-                .orElseGet(() -> {
-                    String response = http.post().uri("/v1/payments/{id}/refund", paymentRef)
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .body(json.writeValueAsString(Map.of("amount", amount, "receipt", receipt)))
-                            .retrieve()
-                            .body(String.class);
-                    return json.readValue(response, RefundEntity.class);
-                });
+        // Ask first: an earlier attempt may have reached Razorpay already.
+        Optional<RefundEntity> found = findRefund(paymentRef, receipt);
+        if (found.isEmpty()) {
+            try {
+                String response = http.post().uri("/v1/payments/{id}/refund", paymentRef)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(json.writeValueAsString(Map.of("amount", amount, "receipt", receipt)))
+                        .retrieve()
+                        .body(String.class);
+                found = Optional.of(json.readValue(response, RefundEntity.class));
+            } catch (HttpClientErrorException.BadRequest refused) {
+                // Razorpay answered, and the answer is no. Look once more, in
+                // case another attempt at this same refund got there first.
+                found = findRefund(paymentRef, receipt);
+                if (found.isEmpty()) {
+                    log.warn("Razorpay refused refund {}: {}", refundId, refused.getResponseBodyAsString());
+                    return new GatewayRefund(null, RefundStatus.FAILED);
+                }
+            }
+        }
+        RefundEntity refund = found.get();
         RefundStatus status = switch (String.valueOf(refund.status())) {
             case "processed" -> RefundStatus.PROCESSED;
             case "failed" -> RefundStatus.FAILED;
             default -> RefundStatus.PENDING;
         };
         return new GatewayRefund(refund.id(), status);
+    }
+
+    private Optional<RefundEntity> findRefund(String paymentRef, String receipt) {
+        // Razorpay returns only 10 unless asked for more.
+        String response = http.get().uri("/v1/payments/{id}/refunds?count=100", paymentRef)
+                .retrieve()
+                .body(String.class);
+        return json.readValue(response, Refunds.class).items().stream()
+                .filter(item -> receipt.equals(item.receipt()))
+                .findFirst();
     }
 
     @Override
