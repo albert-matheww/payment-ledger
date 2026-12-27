@@ -320,6 +320,23 @@ input.num {
   .wide {
     display: none;
   }
+  /* A phone has no room for the buttons beside a row, so they go under it. */
+  .stack tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 7rem 7rem;
+  }
+  .stack th:last-child {
+    display: none;
+  }
+  .stack td:last-child {
+    grid-column: 1 / -1;
+  }
+  .stack td:last-child:empty {
+    display: none;
+  }
+  .line.inline input {
+    width: 8rem;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .trial tr.changed {

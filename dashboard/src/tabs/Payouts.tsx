@@ -50,10 +50,12 @@ export function Payouts({ desk }: { desk: Desk }) {
         </form>
       )}
 
-      <table className="ledger">
+      <table className="ledger stack">
         <thead>
           <tr>
-            <th scope="col">Time</th>
+            <th scope="col" className="wide">
+              Time
+            </th>
             <th scope="col">Merchant</th>
             <th scope="col" className="num">
               Amount ₹
@@ -65,7 +67,7 @@ export function Payouts({ desk }: { desk: Desk }) {
         <tbody>
           {payouts?.map((payout) => (
             <tr key={payout.id}>
-              <td>{time(payout.createdAt)}</td>
+              <td className="wide">{time(payout.createdAt)}</td>
               <td>{payout.merchant}</td>
               <td className="num">{formatPaise(payout.amount)}</td>
               <td>

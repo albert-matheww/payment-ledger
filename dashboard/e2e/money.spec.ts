@@ -64,6 +64,12 @@ test('money stays accounted for from payment to payout', async ({ page }) => {
   await expect(page.getByTestId('balance-check')).toHaveText('The books balance.')
   await page.screenshot({ path: 'test-results/payouts.png' })
 
+  // On a phone, the buttons of a row must be on the screen.
+  await page.setViewportSize({ width: 390, height: 844 })
+  await tab(page, 'Payments')
+  await expect(page.getByRole('button', { name: 'Refund', exact: true }).first()).toBeInViewport({ ratio: 1 })
+  await page.setViewportSize({ width: 1280, height: 720 })
+
   await tab(page, 'Journal')
   await expect(page.getByText('Payout processed')).toBeVisible()
   await page.screenshot({ path: 'test-results/journal.png' })

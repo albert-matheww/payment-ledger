@@ -92,7 +92,7 @@ export function Payments({ desk }: { desk: Desk }) {
         )}
       </form>
 
-      <table className="ledger">
+      <table className="ledger stack">
         <thead>
           <tr>
             <th scope="col" className="wide">

@@ -22,15 +22,17 @@ export function Refunds({ desk }: { desk: Desk }) {
   return (
     <>
       <p>A refund takes the money from the merchant first, then asks the gateway. Play the gateway here.</p>
-      <table className="ledger">
+      <table className="ledger stack">
         <thead>
           <tr>
-            <th scope="col">Time</th>
+            <th scope="col" className="wide">
+              Time
+            </th>
             <th scope="col">Payment</th>
             <th scope="col" className="num">
               Amount ₹
             </th>
-            <th scope="col" className="num">
+            <th scope="col" className="num wide">
               Fee returned ₹
             </th>
             <th scope="col">Status</th>
@@ -40,10 +42,10 @@ export function Refunds({ desk }: { desk: Desk }) {
         <tbody>
           {refunds?.map((refund) => (
             <tr key={refund.id}>
-              <td>{time(refund.createdAt)}</td>
+              <td className="wide">{time(refund.createdAt)}</td>
               <td>{short(refund.paymentId)}</td>
               <td className="num">{formatPaise(refund.amount)}</td>
-              <td className="num">{formatPaise(refund.feeShare)}</td>
+              <td className="num wide">{formatPaise(refund.feeShare)}</td>
               <td>
                 <span className={`status ${refund.status.toLowerCase()}`}>{STATUS[refund.status]}</span>
               </td>
