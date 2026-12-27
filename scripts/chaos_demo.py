@@ -2,8 +2,9 @@
 """Kills the server while customers are paying, then checks the books.
 
 Start the app first:  docker compose up -d --build
-Needs only Python 3 and Docker.
+Needs only Python 3 and Docker. --kill db pulls the database out instead.
 """
+import argparse
 import http.client
 import json
 import subprocess
@@ -73,7 +74,24 @@ def books(auth):
     return posted
 
 
+def wait_for_books(auth):
+    """The server answers before the database does, so ask for something stored."""
+    deadline = time.time() + 120
+    while True:
+        try:
+            return books(auth)
+        except (OSError, http.client.HTTPException):
+            if time.time() > deadline:
+                sys.exit("FAILED: the books cannot be read")
+            time.sleep(0.5)
+
+
 def main():
+    options = argparse.ArgumentParser()
+    options.add_argument("--kill", choices=["app", "db"], default="app")
+    options.add_argument("--after", type=int, default=PAYMENTS // 3, help="customers served first")
+    args = options.parse_args()
+    victim = "server" if args.kill == "app" else "database"
     wait_until_up()
     company = call("POST", "/admin/tenants", {"name": "Chaos demo"}, {"X-Admin-Key": admin_key()})
     auth = {"Authorization": f"Bearer {company['apiKey']}"}
@@ -109,16 +127,17 @@ def main():
 
     with ThreadPoolExecutor(4) as pool:
         futures = [pool.submit(pay_after_a_moment, p) for p in payments]
-        while len(answered) < PAYMENTS // 3 and not all(f.done() for f in futures):
+        while len(answered) < args.after and not all(f.done() for f in futures):
             time.sleep(0.01)
-        print("2. Customers are paying. Killing the server with SIGKILL now.", flush=True)
-        compose("kill", "-s", "SIGKILL", "app")
+        print(f"2. Customers are paying. Killing the {victim} with SIGKILL now.", flush=True)
+        compose("kill", "-s", "SIGKILL", args.kill)
         unanswered = [p for p in (f.result() for f in futures) if p]
     print(f"   {len(answered)} customers heard back, {len(unanswered)} did not.", flush=True)
 
+    compose("up", "-d", "--wait", "db")
     compose("up", "-d", "app")
     wait_until_up()
-    print(f"3. Restarted. {books(auth)} payments are in the books, every one complete.", flush=True)
+    print(f"3. Restarted. {wait_for_books(auth)} payments are in the books, every one complete.", flush=True)
 
     print("4. The others press Pay again, and every order is sent again with its old key.", flush=True)
     for payment in unanswered:

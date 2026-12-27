@@ -1,0 +1,147 @@
+name: Stress
+
+# Every test, a hundred times. Run by hand from the Actions tab.
+on:
+  workflow_dispatch:
+  push:
+    branches: [hardening]
+
+permissions:
+  contents: read
+
+env:
+  PGHOST: localhost
+  PGUSER: postgres
+  APP_ADMIN_KEY: ci-admin-key
+
+jobs:
+  java:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: {distribution: temurin, java-version: '21', cache: maven}
+      - name: Java tests, ten times
+        run: |
+          failed=0
+          for i in $(seq 1 10); do
+            dropdb --if-exists --force ledger
+            createdb ledger
+            psql -v ON_ERROR_STOP=1 -q -d ledger -f database/bootstrap.sql
+            if [ "$i" = 1 ]; then psql -v ON_ERROR_STOP=1 -q -d ledger -f database/logins.sql; fi
+            if mvn -B -ntp -f backend/pom.xml test > run.log 2>&1; then
+              echo "RESULT java passed"
+            else
+              echo "RESULT java FAILED"
+              failed=$((failed + 1))
+              grep -E 'Tests run:|FAIL|ERROR\]|expected|but was' run.log | head -40
+            fi
+          done
+          [ "$failed" = 0 ]
+
+  browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: {distribution: temurin, java-version: '21', cache: maven}
+      - uses: actions/setup-node@v5
+        with: {node-version: '22', cache: npm, cache-dependency-path: dashboard/package-lock.json}
+      - name: Build and start
+        run: |
+          (cd dashboard && npm ci && npm run build)
+          mkdir -p backend/src/main/resources/static
+          cp -r dashboard/dist/. backend/src/main/resources/static/
+          mvn -B -ntp -q -f backend/pom.xml package -DskipTests
+          createdb ledger
+          psql -v ON_ERROR_STOP=1 -q -d ledger -f database/bootstrap.sql -f database/logins.sql
+          java -jar backend/target/*.jar --app.first-check-after=3s > server.log 2>&1 &
+          curl -sf --retry 60 --retry-delay 1 --retry-all-errors http://localhost:8080/ > /dev/null
+      - name: Browser test, twenty times
+        working-directory: dashboard
+        run: |
+          npx playwright install --with-deps chromium
+          npx playwright test --repeat-each=20 --reporter=line
+
+  kill:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Start
+        run: |
+          python3 scripts/make_env.py
+          docker compose up -d --build > build.log 2>&1 || { tail -50 build.log; exit 1; }
+      - name: Kill the server or the database, ten times
+        run: |
+          failed=0
+          for i in $(seq 1 10); do
+            target=app
+            if [ $((i % 3)) = 0 ]; then target=db; fi
+            after=$((RANDOM % 90 + 1))
+            if python3 scripts/chaos_demo.py --kill "$target" --after "$after" > run.log 2>&1; then
+              echo "RESULT kill-$target after $after passed"
+            else
+              echo "RESULT kill-$target after $after FAILED"
+              failed=$((failed + 1))
+              cat run.log
+              docker compose logs --tail 40 app
+            fi
+          done
+          [ "$failed" = 0 ]
+
+  random:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: {distribution: temurin, java-version: '21', cache: maven}
+      - name: Build and start
+        run: |
+          mvn -B -ntp -q -f backend/pom.xml package -DskipTests
+          createdb ledger
+          psql -v ON_ERROR_STOP=1 -q -d ledger -f database/bootstrap.sql -f database/logins.sql
+          java -jar backend/target/*.jar --app.first-check-after=1s > server.log 2>&1 &
+          curl -s --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:8080/
+      - name: Bad and unusual requests
+        run: python3 scripts/probe.py
+      - name: A hundred random sessions
+        if: always()
+        run: python3 scripts/fuzz.py --sessions 100 --seed 1
+      - name: Errors in the server log
+        if: always()
+        run: |
+          echo "ERRORLINES $(grep -c ' ERROR ' server.log)"
+          grep -E ' ERROR |deadlock|Caused by' server.log | sed -E 's/^.{30}//' | cut -c1-220 | sort | uniq -c | sort -rn | head -25
