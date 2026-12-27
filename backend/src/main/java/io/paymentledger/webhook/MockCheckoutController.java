@@ -96,18 +96,35 @@ class MockCheckoutController {
     record ReportLine(String orderRef, String paymentRef, long amount) {
     }
 
-    /** What the mock gateway would put in its settlement report. */
+    record ReportRefund(String refundRef, long amount) {
+    }
+
+    record Report(List<ReportLine> lines, List<ReportRefund> refunds) {
+    }
+
+    /** What the mock gateway would put in its next settlement report. */
     @GetMapping("/v1/mock-report")
-    List<ReportLine> report(@RequestAttribute("tenantId") UUID tenant) {
-        return tx.forTenant(tenant, () -> jdbc.sql("""
-                SELECT o.ref, o.payment_ref, o.amount
-                  FROM mock_orders o LEFT JOIN payments p ON p.gateway_ref = o.ref
-                 WHERE o.tenant_id = :tenant AND o.status = 'PAID' AND p.settled_report IS NULL
-                 ORDER BY o.ref""")
-                .param("tenant", tenant)
-                .query((rs, n) -> new ReportLine(rs.getString("ref"), rs.getString("payment_ref"),
-                        rs.getLong("amount")))
-                .list());
+    Report report(@RequestAttribute("tenantId") UUID tenant) {
+        return tx.forTenant(tenant, () -> new Report(
+                jdbc.sql("""
+                        SELECT o.ref, o.payment_ref, o.amount
+                          FROM mock_orders o LEFT JOIN payments p ON p.gateway_ref = o.ref
+                         WHERE o.tenant_id = :tenant AND o.status = 'PAID' AND p.settled_report IS NULL
+                         ORDER BY o.ref""")
+                        .param("tenant", tenant)
+                        .query((rs, n) -> new ReportLine(rs.getString("ref"), rs.getString("payment_ref"),
+                                rs.getLong("amount")))
+                        .list(),
+                jdbc.sql("""
+                        SELECT m.ref, m.amount
+                          FROM mock_refunds m
+                          JOIN mock_orders o ON o.payment_ref = m.payment_ref
+                          LEFT JOIN refunds r ON r.gateway_ref = m.ref
+                         WHERE o.tenant_id = :tenant AND m.status = 'PROCESSED' AND r.settled_report IS NULL
+                         ORDER BY m.ref""")
+                        .param("tenant", tenant)
+                        .query((rs, n) -> new ReportRefund(rs.getString("ref"), rs.getLong("amount")))
+                        .list()));
     }
 
     enum RefundScenario {

@@ -29,7 +29,10 @@ class ReconciliationService {
     record ReportLine(String orderRef, String paymentRef, long amount) {
     }
 
-    record Problem(String orderRef, String problem, long reported, Long recorded) {
+    record RefundLine(String refundRef, long amount) {
+    }
+
+    record Problem(String ref, String problem, long reported, Long recorded) {
     }
 
     record Result(String reportId, String status, int matched, long total, List<Problem> exceptions,
@@ -37,6 +40,9 @@ class ReconciliationService {
     }
 
     private record Ours(long amount, String status, String paymentRef, String settledReport) {
+    }
+
+    private record OurRefund(long amount, String status, String settledReport) {
     }
 
     private record Earlier(String requestHash, String status, String result) {
@@ -54,8 +60,8 @@ class ReconciliationService {
         this.json = json;
     }
 
-    Result reconcile(UUID tenant, String reportId, List<ReportLine> lines) {
-        String hash = Crypto.sha256(json.writeValueAsString(lines));
+    Result reconcile(UUID tenant, String reportId, List<ReportLine> lines, List<RefundLine> refunds) {
+        String hash = Crypto.sha256(json.writeValueAsString(lines) + json.writeValueAsString(refunds));
         return tx.forTenant(tenant, () -> {
             // One reconciliation per company at a time, so nothing settles twice.
             jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(:tenant, 0))")
@@ -76,9 +82,9 @@ class ReconciliationService {
                 return json.readValue(earlier.get().result(), Result.class);
             }
 
-            Result result = compare(reportId, lines);
+            Result result = compare(reportId, lines, refunds);
             if (result.status().equals("CLOSED")) {
-                book(reportId, lines, result.total());
+                book(reportId, lines, refunds, result.total());
             }
             jdbc.sql("""
                     INSERT INTO reconciliations (tenant_id, report_id, request_hash, status, result)
@@ -93,7 +99,8 @@ class ReconciliationService {
         });
     }
 
-    private Result compare(String reportId, List<ReportLine> lines) {
+    /** The total is what reaches the bank: payments less refunds. */
+    private Result compare(String reportId, List<ReportLine> lines, List<RefundLine> refunds) {
         List<Problem> problems = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         long total = 0;
@@ -113,6 +120,23 @@ class ReconciliationService {
             } else {
                 problems.add(new Problem(line.orderRef(), problem, line.amount(),
                         found.map(Ours::amount).orElse(null)));
+            }
+        }
+
+        for (RefundLine line : refunds) {
+            Optional<OurRefund> found = jdbc.sql(
+                    "SELECT amount, status, settled_report FROM refunds WHERE gateway_ref = :ref")
+                    .param("ref", line.refundRef())
+                    .query((rs, n) -> new OurRefund(rs.getLong("amount"), rs.getString("status"),
+                            rs.getString("settled_report")))
+                    .optional();
+            String problem = problem(line, found, seen.add(line.refundRef()));
+            if (problem == null) {
+                matched++;
+                total -= line.amount();
+            } else {
+                problems.add(new Problem(line.refundRef(), problem, line.amount(),
+                        found.map(OurRefund::amount).orElse(null)));
             }
         }
 
@@ -148,14 +172,36 @@ class ReconciliationService {
         return ours.settledReport() == null ? null : "ALREADY_SETTLED";
     }
 
-    private void book(String reportId, List<ReportLine> lines, long total) {
-        if (total == 0) {
-            return;
+    private static String problem(RefundLine line, Optional<OurRefund> found, boolean firstTime) {
+        if (!firstTime) {
+            return "DUPLICATE_LINE";
         }
-        ledger.open("bank:escrow", "ASSET");
-        ledger.post("recon:" + reportId, "gateway.settled", "Settlement report " + reportId,
-                new Line("bank:escrow", total),
-                new Line("gateway:clearing", -total));
+        if (found.isEmpty()) {
+            return "UNKNOWN_REFUND";
+        }
+        OurRefund ours = found.get();
+        if (!ours.status().equals("PROCESSED")) {
+            return "NOT_RECORDED";
+        }
+        if (ours.amount() != line.amount()) {
+            return "AMOUNT_MISMATCH";
+        }
+        return ours.settledReport() == null ? null : "ALREADY_SETTLED";
+    }
+
+    private void book(String reportId, List<ReportLine> lines, List<RefundLine> refunds, long total) {
+        // The total is negative when refunds outweigh payments.
+        if (total != 0) {
+            ledger.open("bank:escrow", "ASSET");
+            ledger.post("recon:" + reportId, "gateway.settled", "Settlement report " + reportId,
+                    new Line("bank:escrow", total),
+                    new Line("gateway:clearing", -total));
+        }
+        for (RefundLine line : refunds) {
+            jdbc.sql("UPDATE refunds SET settled_report = :report WHERE gateway_ref = :ref")
+                    .param("report", reportId).param("ref", line.refundRef())
+                    .update();
+        }
         for (ReportLine line : lines) {
             jdbc.sql("UPDATE payments SET settled_report = :report WHERE gateway_ref = :ref")
                     .param("report", reportId).param("ref", line.orderRef())

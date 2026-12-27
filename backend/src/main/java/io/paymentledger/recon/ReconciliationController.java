@@ -22,9 +22,13 @@ class ReconciliationController {
     record Line(@NotBlank String orderRef, @NotBlank String paymentRef, @NotNull Long amount) {
     }
 
+    record Refunded(@NotBlank String refundRef, @NotNull Long amount) {
+    }
+
     record Report(
             @NotNull @Pattern(regexp = "[A-Za-z0-9._-]{1,100}") String reportId,
-            @NotNull @Size(max = 5000) List<@Valid Line> lines) {
+            @NotNull @Size(max = 5000) List<@Valid Line> lines,
+            @Size(max = 5000) List<@Valid Refunded> refunds) {
     }
 
     private final ReconciliationService service;
@@ -36,9 +40,15 @@ class ReconciliationController {
     @PostMapping
     ReconciliationService.Result reconcile(@RequestAttribute("tenantId") UUID tenant,
             @Valid @RequestBody Report report) {
-        return service.reconcile(tenant, report.reportId(), report.lines().stream()
-                .map(line -> new ReconciliationService.ReportLine(line.orderRef(), line.paymentRef(), line.amount()))
-                .toList());
+        List<Refunded> refunds = report.refunds() == null ? List.of() : report.refunds();
+        return service.reconcile(tenant, report.reportId(),
+                report.lines().stream()
+                        .map(line -> new ReconciliationService.ReportLine(
+                                line.orderRef(), line.paymentRef(), line.amount()))
+                        .toList(),
+                refunds.stream()
+                        .map(line -> new ReconciliationService.RefundLine(line.refundRef(), line.amount()))
+                        .toList());
     }
 
     @GetMapping

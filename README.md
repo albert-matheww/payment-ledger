@@ -27,8 +27,10 @@ The payments API, in Java 21 and Spring Boot:
 - A mock gateway can decline, lose, repeat or reorder its webhooks.
 - Refunds reserve the money first, return the fee in proportion, and stay
   pending until the gateway answers.
-- A payout takes a merchant's whole balance; two at once cannot both succeed.
-- Reconciliation books a settlement report only when every line matches.
+- A payout takes a merchant's whole balance, only from money that has reached
+  the bank; two at once cannot both succeed.
+- Reconciliation books a settlement report, payments less refunds, only when
+  every line matches.
 - A Razorpay adapter, for test keys only. It refuses to start with a live key.
 
 ## API

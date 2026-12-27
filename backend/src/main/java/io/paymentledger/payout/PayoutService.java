@@ -47,42 +47,49 @@ class PayoutService {
         }
         String hash = Crypto.sha256(merchant);
         return tx.forTenant(tenant, () -> {
+            // Payouts of one company take turns, so two of them cannot both
+            // count on the same settled money.
+            jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(:tenant, 0))")
+                    .param("tenant", tenant.toString())
+                    .query((rs, n) -> 1)
+                    .single();
+
             Optional<Created> existing = byKey(key, hash);
             if (existing.isPresent()) {
                 return existing.get();
             }
-            long balance = jdbc.sql("""
-                    SELECT b.balance FROM account_balances b
-                      JOIN accounts a ON a.id = b.account_id
-                     WHERE a.code = :code""")
-                    .param("code", Ledger.merchant(merchant))
-                    .query(Long.class)
-                    .optional()
-                    .orElse(0L);
-            if (balance == 0) {
-                // The same request may have finished while we were looking.
-                return byKey(key, hash).orElseThrow(() -> new ApiError(HttpStatus.valueOf(422),
-                        "nothing_to_pay_out", "This merchant is owed nothing"));
+            long balance = balance(Ledger.merchant(merchant));
+            if (balance <= 0) {
+                throw new ApiError(HttpStatus.valueOf(422), "nothing_to_pay_out", "This merchant is owed nothing");
+            }
+            // Only money the gateway has already sent to the bank can go out.
+            if (balance > balance("bank:escrow") - balance("payouts:in_transit")) {
+                throw new ApiError(HttpStatus.valueOf(422), "not_settled_yet",
+                        "Not enough settled money in the bank yet. Close a settlement report first");
             }
             UUID id = UUID.randomUUID();
-            int inserted = jdbc.sql("""
+            jdbc.sql("""
                     INSERT INTO payouts (id, tenant_id, merchant, idempotency_key, request_hash, amount)
-                    VALUES (:id, :tenant, :merchant, :key, :hash, :amount)
-                    ON CONFLICT (tenant_id, idempotency_key) DO NOTHING""")
+                    VALUES (:id, :tenant, :merchant, :key, :hash, :amount)""")
                     .param("id", id).param("tenant", tenant).param("merchant", merchant).param("key", key)
                     .param("hash", hash).param("amount", balance)
                     .update();
-            if (inserted == 0) {
-                return byKey(key, hash).orElseThrow();
-            }
-            // No lock is needed: if another payout or refund took the money
-            // first, the overdraft rule rejects this entry and nothing is saved.
+            // A refund may have taken some of this money since we read the
+            // balance. The overdraft rule then rejects the entry and nothing is saved.
             ledger.open("payouts:in_transit", "LIABILITY");
             ledger.post("payout:" + id + ":created", "payout.created", "Payout to " + merchant,
                     new Line(Ledger.merchant(merchant), balance),
                     new Line("payouts:in_transit", -balance));
             return new Created(find(id), false);
         });
+    }
+
+    private long balance(String account) {
+        return jdbc.sql("SELECT balance FROM account_statement WHERE code = :code")
+                .param("code", account)
+                .query(Long.class)
+                .optional()
+                .orElse(0L);
     }
 
     private Optional<Created> byKey(String key, String hash) {

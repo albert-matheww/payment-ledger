@@ -109,10 +109,23 @@ class RefundPayoutTest extends ApiTest {
     }
 
     @Test
+    void aPayoutWaitsForSettlement() {
+        Company company = newCompany();
+        paid(company, "order-1", 10_000);
+
+        Reply early = payout(company, "p-1");
+
+        assertThat(early.status()).isEqualTo(422);
+        assertThat(object(early).get("error")).isEqualTo("not_settled_yet");
+        assertThat(balances(company)).containsEntry("merchant:shop", 9_800L);
+    }
+
+    @Test
     void aPayoutTakesTheWholeBalanceAndARefundAfterItIsRefused() {
         Company company = newCompany();
         Reply payment = paid(company, "order-1", 10_000);
         paid(company, "order-2", 10_000);
+        settleEverything(company, "day-1");
 
         Reply payout = payout(company, "p-1");
         assertThat(payout.status()).as(payout.body()).isEqualTo(201);
@@ -122,29 +135,35 @@ class RefundPayoutTest extends ApiTest {
         assertThat(refund(company, payment, 1_000, "r-1").status()).isEqualTo(422);
 
         resolve(company, payout, "PROCESSED");
+        // All that is left in the bank is our fee.
         assertThat(balances(company))
                 .containsEntry("merchant:shop", 0L)
                 .containsEntry("payouts:in_transit", 0L)
-                .containsEntry("bank:escrow", -19_600L);
+                .containsEntry("gateway:clearing", 0L)
+                .containsEntry("bank:escrow", 400L)
+                .containsEntry("income:fees", 400L);
     }
 
     @Test
     void aRejectedPayoutIsOwedToTheMerchantAgain() {
         Company company = newCompany();
         paid(company, "order-1", 10_000);
+        settleEverything(company, "day-1");
         Reply payout = payout(company, "p-1");
 
         resolve(company, payout, "REJECTED");
 
         assertThat(balances(company))
                 .containsEntry("merchant:shop", 9_800L)
-                .containsEntry("payouts:in_transit", 0L);
+                .containsEntry("payouts:in_transit", 0L)
+                .containsEntry("bank:escrow", 10_000L);
     }
 
     @Test
     void concurrentPayoutsPayOnce() throws Exception {
         Company company = newCompany();
         paid(company, "order-1", 10_000);
+        settleEverything(company, "day-1");
 
         List<Reply> replies = together(8, i -> payout(company, "p-" + i));
 
@@ -160,10 +179,10 @@ class RefundPayoutTest extends ApiTest {
         Company company = newCompany();
         paid(company, "order-1", 10_000);
         paid(company, "order-2", 10_000);
-        List<?> lines = gatewayReport(company);
+        Map<?, ?> report = gatewayReport(company);
 
-        Map<?, ?> first = object(reconcile(company, "day-1", lines));
-        Map<?, ?> again = object(reconcile(company, "day-1", lines));
+        Map<?, ?> first = object(reconcile(company, "day-1", report));
+        Map<?, ?> again = object(reconcile(company, "day-1", report));
 
         assertThat(first.get("status")).isEqualTo("CLOSED");
         assertThat(first.get("matched")).isEqualTo(2);
@@ -174,6 +193,23 @@ class RefundPayoutTest extends ApiTest {
     }
 
     @Test
+    void settlementTakesRefundsOutOfWhatReachesTheBank() {
+        Company company = newCompany();
+        Reply payment = paid(company, "order-1", 10_000);
+        paid(company, "order-2", 10_000);
+        settle(refund(company, payment, 4_000, "r-1"), "SUCCESS");
+
+        Map<?, ?> result = object(reconcile(company, "day-1", gatewayReport(company)));
+
+        assertThat(result.get("status")).isEqualTo("CLOSED");
+        assertThat(result.get("total")).isEqualTo(16_000);
+        assertThat(balances(company))
+                .containsEntry("bank:escrow", 16_000L)
+                .containsEntry("gateway:clearing", 0L);
+        assertThat((List<?>) gatewayReport(company).get("refunds")).isEmpty();
+    }
+
+    @Test
     void aMismatchBlocksTheCloseUntilItIsFixed() {
         Company company = newCompany();
         paid(company, "order-1", 10_000);
@@ -181,14 +217,14 @@ class RefundPayoutTest extends ApiTest {
         pay(missed, "LOST_WEBHOOK");
 
         List<Object> wrong = new ArrayList<>();
-        for (Object line : gatewayReport(company)) {
+        for (Object line : (List<?>) gatewayReport(company).get("lines")) {
             Map<Object, Object> copy = new LinkedHashMap<>((Map<?, ?>) line);
             if (!copy.get("orderRef").equals(payment(missed).get("orderRef"))) {
                 copy.put("amount", 9_999);
             }
             wrong.add(copy);
         }
-        Map<?, ?> blocked = object(reconcile(company, "day-1", wrong));
+        Map<?, ?> blocked = object(reconcile(company, "day-1", Map.of("lines", wrong)));
 
         assertThat(blocked.get("status")).isEqualTo("BLOCKED");
         assertThat(blocked.toString()).contains("AMOUNT_MISMATCH", "NOT_RECORDED");
@@ -228,13 +264,18 @@ class RefundPayoutTest extends ApiTest {
         assertThat(reply.status()).as(reply.body()).isEqualTo(200);
     }
 
-    private List<?> gatewayReport(Company company) {
-        return json.readValue(get("/v1/mock-report", company).body(), List.class);
+    private Map<?, ?> gatewayReport(Company company) {
+        return object(get("/v1/mock-report", company));
     }
 
-    private Reply reconcile(Company company, String reportId, List<?> lines) {
-        Reply reply = post(company, "/v1/reconciliation",
-                json.writeValueAsString(Map.of("reportId", reportId, "lines", lines)), null);
+    private void settleEverything(Company company, String reportId) {
+        assertThat(object(reconcile(company, reportId, gatewayReport(company))).get("status")).isEqualTo("CLOSED");
+    }
+
+    private Reply reconcile(Company company, String reportId, Map<?, ?> report) {
+        Map<Object, Object> body = new LinkedHashMap<>(report);
+        body.put("reportId", reportId);
+        Reply reply = post(company, "/v1/reconciliation", json.writeValueAsString(body), null);
         assertThat(reply.status()).as(reply.body()).isEqualTo(200);
         return reply;
     }
