@@ -16,3 +16,8 @@ app:
   first-check-after: 1m
   workers-enabled: true
   mock-gateway: true
+  # Razorpay is offered only when test keys are provided. Live keys are refused.
+  razorpay:
+    key-id: ${RAZORPAY_KEY_ID:}
+    key-secret: ${RAZORPAY_KEY_SECRET:}
+    base-url: https://api.razorpay.com

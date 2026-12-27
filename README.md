@@ -25,6 +25,7 @@ The payments API, in Java 21 and Spring Boot:
 - Webhooks are verified, stored once and applied later by a worker.
 - A sweeper asks the gateway about payments it has heard nothing about.
 - A mock gateway can decline, lose, repeat or reorder its webhooks.
+- A Razorpay adapter, for test keys only. It refuses to start with a live key.
 
 ## API
 
@@ -33,6 +34,7 @@ The payments API, in Java 21 and Spring Boot:
 | `POST /admin/tenants` | Add a company (`X-Admin-Key`). Returns its API key once |
 | `POST /v1/payments` | Create a payment (`Idempotency-Key`) |
 | `GET /v1/payments/{id}` | State and ledger lines |
+| `POST /v1/payments/{id}/checkout-result` | The browser's reply after Razorpay checkout |
 | `GET /v1/accounts` | Account balances |
 | `POST /hooks/{gateway}/{tenant}` | Gateway webhooks, signed per company |
 | `POST /mock-gateway/orders/{ref}/pay` | Test only: pay an order in a chosen way |
@@ -52,6 +54,18 @@ DB_PASSWORD=... DB_MIGRATION_PASSWORD=... APP_ADMIN_KEY=... \
     mvn -f backend/pom.xml spring-boot:run
 ```
 
+## Razorpay test mode
+
+1. Set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` to your **test** keys in the
+   environment. Never commit them.
+2. Add a company with `{"name": "...", "gateway": "razorpay"}`.
+3. In the Razorpay dashboard, add a webhook for `payment.captured` and
+   `payment.failed` to `https://<your-host>/hooks/razorpay/<tenantId>`, using the
+   `webhookSecret` returned in step 2. Payment capture must be set to automatic.
+
+The adapter is tested against a local stand-in for Razorpay's API, not yet
+against Razorpay itself.
+
 ## Tests
 
 ```sh
@@ -66,7 +80,6 @@ GitHub Actions runs both on every push.
 
 ## Next
 
-- [ ] Razorpay test-mode adapter
 - [ ] Refunds, settlement and reconciliation
 - [ ] React dashboard
 - [ ] Docker setup and demo script

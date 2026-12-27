@@ -6,6 +6,7 @@ import java.util.UUID;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -49,6 +51,16 @@ class PaymentController {
     @GetMapping("/payments/{id}")
     PaymentService.PaymentView get(@RequestAttribute("tenantId") UUID tenant, @PathVariable UUID id) {
         return service.get(tenant, id);
+    }
+
+    record CheckoutResult(@NotBlank String paymentRef, @NotBlank String signature) {
+    }
+
+    @PostMapping("/payments/{id}/checkout-result")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    void checkoutResult(@RequestAttribute("tenantId") UUID tenant, @PathVariable UUID id,
+            @Valid @RequestBody CheckoutResult body) {
+        service.checkoutResult(tenant, id, body.paymentRef(), body.signature());
     }
 
     @GetMapping("/accounts")

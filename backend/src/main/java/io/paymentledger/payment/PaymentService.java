@@ -5,10 +5,13 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClientException;
 
 import io.paymentledger.common.ApiError;
 import io.paymentledger.common.Crypto;
@@ -17,10 +20,12 @@ import io.paymentledger.gateway.Gateways;
 
 @Service
 class PaymentService {
+    private static final Logger log = LoggerFactory.getLogger(PaymentService.class);
+
     record LedgerLine(String account, long amount) {
     }
 
-    record PaymentView(Payment payment, List<LedgerLine> ledger) {
+    record PaymentView(Payment payment, List<LedgerLine> ledger, String checkoutKey) {
     }
 
     record AccountView(String code, String type, long balance) {
@@ -116,7 +121,14 @@ class PaymentService {
         if (payment.orderRef() != null || !payment.status().equals("PENDING")) {
             return;
         }
-        String ref = gateways.get(payment.gateway()).createOrder(tenant, id, payment.amount());
+        String ref;
+        try {
+            ref = gateways.get(payment.gateway()).createOrder(tenant, id, payment.amount());
+        } catch (RestClientException error) {
+            log.warn("Gateway could not create an order for payment {}", id, error);
+            throw new ApiError(HttpStatus.BAD_GATEWAY, "gateway_unavailable",
+                    "The gateway did not respond. Retry with the same Idempotency-Key");
+        }
         tx.forTenant(tenant, () -> jdbc
                 .sql("UPDATE payments SET gateway_ref = :ref, updated_at = now() WHERE id = :id AND gateway_ref IS NULL")
                 .param("ref", ref).param("id", id)
@@ -137,8 +149,24 @@ class PaymentService {
                     .param("key", "payment:" + id)
                     .query((rs, n) -> new LedgerLine(rs.getString("code"), rs.getLong("amount")))
                     .list();
-            return new PaymentView(payment, lines);
+            return new PaymentView(payment, lines, gateways.get(payment.gateway()).checkoutKey().orElse(null));
         });
+    }
+
+    /**
+     * The browser says the customer paid. That is only a hint: after checking
+     * the signature we ask the gateway, on the sweeper's next run.
+     */
+    void checkoutResult(UUID tenant, UUID id, String paymentRef, String signature) {
+        Payment payment = tx.forTenant(tenant, () -> payments.find(id)
+                .orElseThrow(() -> new ApiError(HttpStatus.NOT_FOUND, "not_found", "No such payment")));
+        if (payment.orderRef() == null || !gateways.get(payment.gateway())
+                .checkoutSignatureMatches(payment.orderRef(), paymentRef, signature)) {
+            throw new ApiError(HttpStatus.BAD_REQUEST, "bad_signature", "Signature does not match");
+        }
+        tx.run(() -> jdbc.sql("UPDATE payment_checks SET check_at = now() WHERE payment_id = :id")
+                .param("id", id)
+                .update());
     }
 
     List<AccountView> accounts(UUID tenant) {

@@ -21,4 +21,14 @@ public interface PaymentGateway {
 
     /** Empty for kinds of event we take no action on. */
     Optional<GatewayEvent> parse(String body);
+
+    /** The public key a browser checkout needs, if this gateway has one. */
+    default Optional<String> checkoutKey() {
+        return Optional.empty();
+    }
+
+    /** Checks what the browser reports back after checkout. */
+    default boolean checkoutSignatureMatches(String orderRef, String paymentRef, String signature) {
+        return false;
+    }
 }
