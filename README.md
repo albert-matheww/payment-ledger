@@ -118,19 +118,28 @@ its limits.
 | `POST /v1/payouts/{id}/simulate` | Test only: the bank accepts or rejects a payout |
 | `GET /v1/mock-report` | Test only: the mock gateway's settlement report |
 
-Amounts are in paise. `/v1` calls need `Authorization: Bearer <api key>`.
+`/v1` calls need `Authorization: Bearer <api key>`.
+
+Amounts are whole numbers of paise: a fraction, or a number sent as text, is
+refused and never rounded. A refund is at least ₹1 and may not leave less than
+₹1 behind. Every refusal looks the same:
+`{"error": "exceeds_payment", "message": "Only ₹5.00 of this payment is left to refund"}`.
 
 ## Tests
 
 | What | Where |
 | --- | --- |
 | 28 database checks, including 1,000 debits from 50 clients | `database/test.sh` |
-| 29 Java tests against a real PostgreSQL | `backend/src/test` |
+| 36 Java tests against a real PostgreSQL | `backend/src/test` |
 | Money parsing on the dashboard | `dashboard/src/lib/money.test.ts` |
 | A browser following money from payment to payout | `dashboard/e2e` |
-| Killing the server mid-payment | `scripts/chaos_demo.py` |
+| Killing the server or the database mid-payment | `scripts/chaos_demo.py` |
+| 55 bad or unusual requests | `scripts/probe.py` |
+| 100 sessions of random operations, with the books added up again outside the database | `scripts/fuzz.py` |
 
-GitHub Actions runs all of them on every push.
+GitHub Actions runs them on every push, except the random sessions. The
+**Stress** workflow, started by hand from the Actions tab, runs those too, and
+runs the Java tests, the browser test and the kill demo 100 times each.
 
 ## Working on it
 

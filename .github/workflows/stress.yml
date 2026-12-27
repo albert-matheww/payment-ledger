@@ -3,8 +3,6 @@ name: Stress
 # Every test, a hundred times. Run by hand from the Actions tab.
 on:
   workflow_dispatch:
-  push:
-    branches: [hardening]
 
 permissions:
   contents: read
