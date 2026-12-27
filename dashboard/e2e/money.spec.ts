@@ -64,10 +64,14 @@ test('money stays accounted for from payment to payout', async ({ page }) => {
   await expect(page.getByTestId('balance-check')).toHaveText('The books balance.')
   await page.screenshot({ path: 'test-results/payouts.png' })
 
-  // On a phone, the buttons of a row must be on the screen.
-  await page.setViewportSize({ width: 390, height: 844 })
+  // On a phone, nothing may hide off the right edge. A waiting payment has the
+  // widest control of any row.
   await tab(page, 'Payments')
-  await expect(page.getByRole('button', { name: 'Refund', exact: true }).first()).toBeInViewport({ ratio: 1 })
+  await page.getByRole('button', { name: 'Create payment' }).click()
+  await expect(page.locator('main tbody select')).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  const sideways = await page.locator('main').evaluate((main) => main.scrollWidth - main.clientWidth)
+  expect(sideways, 'pixels hidden off the right edge').toBe(0)
   await page.setViewportSize({ width: 1280, height: 720 })
 
   await tab(page, 'Journal')
