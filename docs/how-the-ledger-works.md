@@ -8,19 +8,18 @@ A **journal entry** is one money movement. It has two or more **postings**, each
 against an **account**. Amounts are whole paise; positive is a debit, negative a
 credit, and each entry sums to zero.
 
-A customer paying a merchant 1.00 rupee from a wallet, with a 2 paise fee:
+A customer paying a merchant 1.00 rupee, with a 2 paise fee:
 
 | Account | Amount | Meaning |
 | --- | --- | --- |
-| wallet:alice | +100 | we owe Alice less |
-| merchant:shop | -98 | we owe the shop more |
-| fees | -2 | our income |
+| gateway:clearing | +100 | the gateway owes us |
+| merchant:shop | -98 | we owe the shop |
+| income:fees | -2 | our income |
 
 ## Why one database function
 
-`post_entry()` runs inside the caller's transaction. The service can post the
-entry, update a payment and queue an outgoing event, and all of it commits
-together or none of it does.
+`post_entry()` runs inside the caller's transaction. The service posts the entry
+and updates the payment, and both commit together or neither does.
 
 The app role has no INSERT, UPDATE or DELETE on ledger tables, so no code path in
 the service can skip the checks.
@@ -50,6 +49,21 @@ instead.
 Every payment touches them. A locked balance row there would make all payments of
 a company queue behind each other. They are summed from postings when read.
 
+**Why is the gateway never called inside a database transaction?**
+A rollback cannot take back a request another company has already received. So
+the payment or refund is committed first and the gateway is called after. If the
+answer is lost, it stays pending and the same call is made again with the same
+identifier, or the sweeper asks what happened.
+
+**The same webhook arrives three times, once under a new event id.**
+The inbox stores each event id once. The new id gets in, but the payment is
+already successful and the ledger key `payment:<id>` has been used, so nothing
+is posted again.
+
+**Why can't two payouts spend the same settled money?**
+Payouts of one company take turns on an advisory lock while they compare the
+merchant's balance with what is in the bank and not already on its way out.
+
 **What stops deadlocks?**
 Balance rows are always updated in account-id order.
 
@@ -63,3 +77,4 @@ transaction in `app.tenant_id`; when it is unset, no rows match.
 - Summing postings for unguarded accounts gets slower as history grows. Periodic
   balance snapshots would fix that.
 - It needs READ COMMITTED isolation.
+- Settlement reports do not model the gateway's own fees.
